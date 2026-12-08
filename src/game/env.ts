@@ -372,9 +372,9 @@ export class Env {
   }
 
   private buildTerrainHeightfield() {
-    const hfSpan = 136;
-    const hfSeg = 136;
-    const elementSize = hfSpan / hfSeg; // 1.0 m
+    const hfSpan = 138;
+    const hfSeg = 92;
+    const elementSize = hfSpan / hfSeg; // 1.5 m
     const matrix: number[][] = [];
     const ox = -hfSpan / 2;
     const oz = hfSpan / 2;
@@ -542,55 +542,79 @@ export class Env {
         fn(x, z, n++);
       }
     };
-    const finish = (mesh: THREE.Mesh, kind: string) => {
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.userData.kind = kind;
-      mesh.layers.enable(1);
-      this.scene.add(mesh);
-      this.solids.push(mesh);
+    const finishInst = (im: THREE.InstancedMesh, kind: string) => {
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+      if (im.boundingSphere) im.boundingSphere.radius += 4;
+      im.castShadow = true;
+      im.receiveShadow = true;
+      im.frustumCulled = true;
+      im.userData.kind = kind;
+      im.layers.enable(1);
+      this.scene.add(im);
+      this.solids.push(im);
     };
+    const logMats: THREE.Matrix4[][] = [[], [], []];
+    const stumpLogMats: THREE.Matrix4[] = [], stumpMossMats: THREE.Matrix4[] = [];
+    const rockMats: THREE.Matrix4[] = [], mossRockMats: THREE.Matrix4[] = [];
+    const mq = new THREE.Quaternion(), mp = new THREE.Vector3(), ms = new THREE.Vector3();
+
     // ---- troncos caídos ----
     const logGeos = [0, 1, 2].map((v) => {
       const len = 2.8 + v * 1.1, r = 0.26 + v * 0.07;
-      const g = new THREE.CylinderGeometry(r * 0.88, r, len, 12, 1);
+      const g = new THREE.CylinderGeometry(r * 0.88, r, len, 10, 1);
       const uv = g.attributes.uv as THREE.BufferAttribute;
       for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2, uv.getY(i) * len * 0.8);
       g.rotateZ(Math.PI / 2);
       return { g, len, r };
     });
     place(26, 1, (x, z, i) => {
-      const L = logGeos[i % 3];
+      const vi = i % 3;
+      const L = logGeos[vi];
       const yaw = rng() * Math.PI;
-      const gy = H(x, z);
-      const y = gy + L.r * 0.8;
-      const mesh = new THREE.Mesh(L.g, logMat);
-      mesh.position.set(x, y, z);
-      mesh.rotation.y = yaw;
-      finish(mesh, "wood");
+      const y = H(x, z) + L.r * 0.8;
+      logMats[vi].push(new THREE.Matrix4().compose(mp.set(x, y, z), mq.setFromEuler(new THREE.Euler(0, yaw, 0)), ms.set(1, 1, 1)));
       const b = new CANNON.Body({ mass: 0, material: mObj });
-      b.addShape(new CANNON.Cylinder(L.r * 0.9, L.r * 0.95, L.len, 10), new CANNON.Vec3(), new CANNON.Quaternion().setFromEuler(0, 0, Math.PI / 2));
+      b.addShape(new CANNON.Cylinder(L.r * 0.9, L.r * 0.95, L.len, 8), new CANNON.Vec3(), new CANNON.Quaternion().setFromEuler(0, 0, Math.PI / 2));
       b.position.set(x, y, z);
       b.quaternion.setFromEuler(0, yaw, 0);
       world.addBody(b);
       this.blockers.push({ x, z, r: L.len * 0.5 });
     });
+    logGeos.forEach((L, vi) => {
+      if (!logMats[vi].length) return;
+      const im = new THREE.InstancedMesh(L.g, logMat, logMats[vi].length);
+      logMats[vi].forEach((m, idx) => im.setMatrixAt(idx, m));
+      finishInst(im, "wood");
+    });
+
     // ---- tocos ----
+    const stumpGeo = new THREE.CylinderGeometry(0.85, 1.12, 1, 10);
+    const suv = stumpGeo.attributes.uv as THREE.BufferAttribute;
+    for (let k = 0; k < suv.count; k++) suv.setXY(k, suv.getX(k) * 2, suv.getY(k));
     place(22, 1, (x, z, i) => {
       const r = 0.34 + rng() * 0.28, h = 0.45 + rng() * 0.55;
-      const g = new THREE.CylinderGeometry(r * 0.85, r * 1.12, h, 10);
-      const uv = g.attributes.uv as THREE.BufferAttribute;
-      for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * 2, uv.getY(k) * h);
-      const mesh = new THREE.Mesh(g, i % 3 === 0 ? mossRock : logMat);
       const y = H(x, z) + h * 0.5 - 0.08;
-      mesh.position.set(x, y, z);
-      finish(mesh, "wood");
+      const m = new THREE.Matrix4().compose(mp.set(x, y, z), mq.setFromEuler(new THREE.Euler(0, rng() * 6.28, 0)), ms.set(r, h, r));
+      if (i % 3 === 0) stumpMossMats.push(m);
+      else stumpLogMats.push(m);
       const b = new CANNON.Body({ mass: 0, material: mObj });
-      b.addShape(new CANNON.Cylinder(r * 0.85, r * 1.1, h, 10));
+      b.addShape(new CANNON.Cylinder(r * 0.85, r * 1.1, h, 8));
       b.position.set(x, y, z);
       world.addBody(b);
       this.blockers.push({ x, z, r: r + 0.3 });
     });
+    if (stumpLogMats.length) {
+      const im = new THREE.InstancedMesh(stumpGeo, logMat, stumpLogMats.length);
+      stumpLogMats.forEach((m, idx) => im.setMatrixAt(idx, m));
+      finishInst(im, "wood");
+    }
+    if (stumpMossMats.length) {
+      const im = new THREE.InstancedMesh(stumpGeo, mossRock, stumpMossMats.length);
+      stumpMossMats.forEach((m, idx) => im.setMatrixAt(idx, m));
+      finishInst(im, "wood");
+    }
+
     // ---- pedras e rochas cobertas de musgo (escaláveis) ----
     const boulderGeo = new THREE.IcosahedronGeometry(1, 2);
     const bp = boulderGeo.attributes.position as THREE.BufferAttribute;
@@ -604,12 +628,11 @@ export class Env {
     for (let i = 0; i < bUv.count; i++) bUv.setXY(i, bUv.getX(i) * 2.2, bUv.getY(i) * 1.6);
     const placeBoulder = (x: number, z: number, i: number) => {
       const r = 0.55 + rng() * rng() * 1.5;
-      const mesh = new THREE.Mesh(boulderGeo, i % 2 === 0 ? mossRock : rockMat);
-      mesh.scale.set(r * (0.9 + rng() * 0.4), r * (0.8 + rng() * 0.5), r * (0.9 + rng() * 0.4));
-      mesh.rotation.y = rng() * 6.28;
-      const y = H(x, z) + mesh.scale.y * 0.42;
-      mesh.position.set(x, y, z);
-      finish(mesh, "rock");
+      const sc = ms.set(r * (0.9 + rng() * 0.4), r * (0.8 + rng() * 0.5), r * (0.9 + rng() * 0.4));
+      const y = H(x, z) + sc.y * 0.42;
+      const m = new THREE.Matrix4().compose(mp.set(x, y, z), mq.setFromEuler(new THREE.Euler(0, rng() * 6.28, 0)), sc);
+      if (i % 2 === 0) mossRockMats.push(m);
+      else rockMats.push(m);
       const b = new CANNON.Body({ mass: 0, material: mObj });
       b.addShape(new CANNON.Sphere(r * 0.82));
       b.position.set(x, H(x, z) + r * 0.36, z);
@@ -618,6 +641,16 @@ export class Env {
     };
     place(26, 1, placeBoulder);
     place(10, 0, placeBoulder);
+    if (rockMats.length) {
+      const im = new THREE.InstancedMesh(boulderGeo, rockMat, rockMats.length);
+      rockMats.forEach((m, idx) => im.setMatrixAt(idx, m));
+      finishInst(im, "rock");
+    }
+    if (mossRockMats.length) {
+      const im = new THREE.InstancedMesh(boulderGeo, mossRock, mossRockMats.length);
+      mossRockMats.forEach((m, idx) => im.setMatrixAt(idx, m));
+      finishInst(im, "rock");
+    }
   }
 
   private buildFireflies() {
@@ -724,6 +757,7 @@ export class Env {
     SHARED.uTime.value = t;
     this.hens.update(dt, t, movers);
     if (cam) {
+      this.sky.mesh.position.copy(cam.position);
       SHARED.uSunView.value.copy(SUN_DIR).transformDirection(cam.matrixWorldInverse).normalize();
     } else {
       SHARED.uSunView.value.copy(SUN_DIR).normalize();

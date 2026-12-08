@@ -261,26 +261,31 @@ export function terrainMaterial(
         "#include <map_fragment>",
         `
         vec2 p = vWPos.xz;
-        vec4 g = aT(tGrass, p, 0.5);
-        vec4 d = aT(tDirt, p, 0.4);
-        vec4 mu = aT(tMud, p, 0.4);
-        vec4 pb = aT(tPebble, p, 0.62);
+        vec4 g = vSplat.x > 0.015 ? aT(tGrass, p, 0.5) : vec4(0.0, 0.0, 0.0, 0.5);
+        vec4 d = vSplat.y > 0.015 ? texture2D(tDirt, p * 0.4) : vec4(0.0, 0.0, 0.0, 0.5);
+        vec4 mu = vSplat.z > 0.015 ? texture2D(tMud, p * 0.4) : vec4(0.0, 0.0, 0.0, 0.5);
+        vec4 pb = vSplat.w > 0.015 ? texture2D(tPebble, p * 0.62) : vec4(0.0, 0.0, 0.0, 0.5);
         vec4 hh = vSplat*1.25 + vec4(g.a, d.a, mu.a, pb.a)*0.5;
         float mx = max(max(hh.x,hh.y), max(hh.z,hh.w));
         vec4 w = max(hh - (mx - 0.3), 0.0); w /= max(w.x+w.y+w.z+w.w, 1e-5);
         vec3 col = g.rgb*w.x + d.rgb*w.y + mu.rgb*w.z + pb.rgb*w.w;
         gH = dot(w, vec4(g.a, d.a, mu.a, pb.a));
-        // chão de floresta (ambientCG): folhas, musgo e raízes — domina sob as copas, cede à lama/pedra
-        vec4 fl = aT(tForest, p, 0.45);
-        float fW = clamp(vForest * 1.15 - w.z * 0.7 - w.w * 0.6 + (fl.a - 0.5) * 0.35, 0.0, 1.0);
-        fW = smoothstep(0.12, 0.8, fW) * step(0.01, vForest);
-        col = mix(col, fl.rgb * 0.92, fW); gH = mix(gH, fl.a, fW);
-        // rocha por inclinação (triplanar)
-        vec3 tw = pow(abs(vWN), vec3(4.0)); tw /= max(tw.x+tw.y+tw.z, 1e-5);
-        vec4 rx = texture2D(tRock, vWPos.zy*0.33), ry = texture2D(tRock, vWPos.xz*0.31+0.3), rz = texture2D(tRock, vWPos.xy*0.35+0.6);
-        vec4 rk = rx*tw.x + ry*tw.y + rz*tw.z;
+        // chão de floresta (ambientCG): folhas, musgo e raízes — só amostra na mata!
+        float fW = 0.0;
+        if (vForest > 0.02) {
+          vec4 fl = aT(tForest, p, 0.45);
+          fW = clamp(vForest * 1.15 - w.z * 0.7 - w.w * 0.6 + (fl.a - 0.5) * 0.35, 0.0, 1.0);
+          fW = smoothstep(0.12, 0.8, fW);
+          col = mix(col, fl.rgb * 0.92, fW); gH = mix(gH, fl.a, fW);
+        }
+        // rocha por inclinação (triplanar só em trechos inclinados!)
         float rockW = smoothstep(0.80, 0.58, vWN.y);
-        col = mix(col, rk.rgb, rockW); gH = mix(gH, rk.a, rockW);
+        if (rockW > 0.01) {
+          vec3 tw = pow(abs(vWN), vec3(4.0)); tw /= max(tw.x+tw.y+tw.z, 1e-5);
+          vec4 rx = texture2D(tRock, vWPos.zy*0.33), ry = texture2D(tRock, vWPos.xz*0.31+0.3), rz = texture2D(tRock, vWPos.xy*0.35+0.6);
+          vec4 rk = rx*tw.x + ry*tw.y + rz*tw.z;
+          col = mix(col, rk.rgb, rockW); gH = mix(gH, rk.a, rockW);
+        }
         // variação macro (evita repetição)
         float mac = texture2D(tNoise, p*0.0125).g;
         float mac2 = texture2D(tNoise, p*0.047 + 0.5).r;

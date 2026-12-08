@@ -13,11 +13,8 @@ import quadKillUrl from "../assets/sfx/quad_kill.mp3";
 import sniperEliminatedUrl from "../assets/sfx/sniper_eliminated.mp3";
 import targetEliminatedUrl from "../assets/sfx/target_eliminated.mp3";
 import tripleKillUrl from "../assets/sfx/triple_kill.mp3";
-import shellCrackUrl from "../assets/sfx/shell_crack.mp3";
-import reloadVoUrl from "../assets/sfx/reload_vo.mp3";
-import combatStartUrl from "../assets/sfx/combat_start.mp3";
 
-export type VoiceCueId = KillCalloutId | "shell_crack" | "reload_vo" | "combat_start";
+export type VoiceCueId = KillCalloutId;
 
 const VOICE_URLS: Record<VoiceCueId, string> = {
   first_blood: firstBloodUrl,
@@ -32,9 +29,6 @@ const VOICE_URLS: Record<VoiceCueId, string> = {
   clean_shot: cleanShotUrl,
   hostile_down: hostileDownUrl,
   target_eliminated: targetEliminatedUrl,
-  shell_crack: shellCrackUrl,
-  reload_vo: reloadVoUrl,
-  combat_start: combatStartUrl,
 };
 
 let ctx: AudioContext | null = null;
@@ -152,30 +146,28 @@ export function initAudio() {
   pres.connect(vComp);
   vComp.connect(ctx.destination);
 
-  // Buffer de ruído branco
+  // Buffer de ruído filtrado (só usado pontualmente com limite de polifonia para zero chiado contínuo)
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
 
-  // Loop de rolagem do casco
-  const src = ctx.createBufferSource();
-  src.buffer = noiseBuf;
-  src.loop = true;
   rollFilter = ctx.createBiquadFilter();
   rollFilter.type = "lowpass";
-  rollFilter.frequency.value = 200;
+  rollFilter.frequency.value = 180;
   rollGain = ctx.createGain();
   rollGain.gain.value = 0;
-  src.connect(rollFilter);
   rollFilter.connect(rollGain);
   rollGain.connect(master);
-  src.start();
 
   preloadVoices();
 }
 
+let activeNoiseVoices = 0;
+let rollSrc: AudioBufferSourceNode | null = null;
+
 function noise(dur: number, type: BiquadFilterType, f0: number, f1: number, vol: number, q = 1, delay = 0) {
-  if (!ctx) return;
+  if (!ctx || activeNoiseVoices >= 8 || vol < 0.01) return;
+  activeNoiseVoices++;
   const t = ctx.currentTime + delay;
   const s = ctx.createBufferSource();
   s.buffer = noiseBuf;
@@ -191,6 +183,9 @@ function noise(dur: number, type: BiquadFilterType, f0: number, f1: number, vol:
   s.connect(f);
   f.connect(g);
   g.connect(master);
+  s.onended = () => {
+    activeNoiseVoices = Math.max(0, activeNoiseVoices - 1);
+  };
   s.start(t, Math.random());
   s.stop(t + dur + 0.06);
 }
@@ -384,8 +379,22 @@ export const sfx = {
 
   rollLevel(speed01: number, grounded: boolean) {
     if (!ctx) return;
-    const v = grounded ? Math.min(1, speed01) : 0;
-    rollGain.gain.setTargetAtTime(v * 0.28, ctx.currentTime, 0.1);
-    rollFilter.frequency.setTargetAtTime(120 + speed01 * 700, ctx.currentTime, 0.1);
+    const v = grounded && speed01 > 0.08 ? Math.min(1, speed01) : 0;
+    if (v > 0 && !rollSrc) {
+      rollSrc = ctx.createBufferSource();
+      rollSrc.buffer = noiseBuf;
+      rollSrc.loop = true;
+      rollSrc.connect(rollFilter);
+      rollSrc.start();
+    } else if (v <= 0 && rollSrc) {
+      rollGain.gain.setTargetAtTime(0, ctx.currentTime, 0.03);
+      try { rollSrc.stop(ctx.currentTime + 0.08); } catch { /* ignore */ }
+      rollSrc = null;
+      return;
+    }
+    if (rollSrc) {
+      rollGain.gain.setTargetAtTime(v * 0.08, ctx.currentTime, 0.1);
+      rollFilter.frequency.setTargetAtTime(110 + speed01 * 480, ctx.currentTime, 0.1);
+    }
   },
 };

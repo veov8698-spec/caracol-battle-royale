@@ -73,7 +73,7 @@ type SnailBar = {
 export class Game {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(62, 1, 0.03, 950);
+  camera = new THREE.PerspectiveCamera(62, 1, 0.015, 1600);
   world = new CANNON.World();
   env!: Env;
   fx!: FX;
@@ -89,9 +89,9 @@ export class Game {
   yaw = 0;
   pitch = 0.14;
   focus = new THREE.Vector3();
-  // Câmera próxima envolvente para caracol de ~35 cm (abaixo da grama!)
-  camDist = 0.70;
-  shoulder = 0.145;
+  // Câmera próxima envolvente para micro-caracol (~14 cm) abaixo das gramas gigantes!
+  camDist = 0.34;
+  shoulder = 0.062;
   camRoll = 0;
   camSwayVelX = 0;
   camSwayVelY = 0;
@@ -135,7 +135,7 @@ export class Game {
   matchTime = 0;
   zoneTick = 0;
   hudSnailsT = 0;
-  qualityLevel = 3;
+  qualityLevel = 2;
   perfAcc = 0;
   perfN = 0;
   perfGood = 0;
@@ -145,8 +145,8 @@ export class Game {
     this.cssHost = cssHost ?? overlay;
     const w = container.clientWidth || window.innerWidth,
       h = container.clientHeight || window.innerHeight;
-    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.15));
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -162,8 +162,8 @@ export class Game {
     world.gravity.set(0, -9.82, 0);
     world.allowSleep = true;
     world.broadphase = new CANNON.SAPBroadphase(world);
-    (world.solver as any).iterations = 14;
-    (world.solver as any).tolerance = 0.0005;
+    (world.solver as any).iterations = 8;
+    (world.solver as any).tolerance = 0.001;
     world.defaultContactMaterial.contactEquationStiffness = 1e7;
     world.defaultContactMaterial.contactEquationRelaxation = 3;
     const mGround = new CANNON.Material("ground"),
@@ -226,7 +226,7 @@ export class Game {
       hurtFlash: (a) => (self.hurtAmt = Math.max(self.hurtAmt, a)),
     };
 
-    // ---- 20 caracóis de ~35 cm espalhados pelo mapa (campo, horta, riacho e mata) ----
+    // ---- 20 micro-caracóis (~14 cm) espalhados pelo mapa gigante (campo, horta, riacho e mata) ----
     this.frogs = new Frogs(this.scene, this.env, 16);
     const WEAPONS: WeaponType[] = ["assault", "shotgun", "mg", "sniper"];
     const spawns = this.pickSpawns(20);
@@ -238,7 +238,7 @@ export class Game {
     });
     this.ctx.hitFrog = (f: Frog, point: THREE.Vector3) => {
       if (this.frogs.hit_(f)) {
-        this.fx.dirt(point, "mud", 2.2, 14);
+        this.fx.dirt(point, "mud", 1.8, 12);
         hud.frogsKilled = this.frogs.killed;
         hud.message = "SAPO ABATIDO";
         if (this.msgTimer) clearTimeout(this.msgTimer);
@@ -249,13 +249,13 @@ export class Game {
     this.player.controlled = true;
     this.ctx.player = this.player;
     this.yaw = this.player.yaw - Math.PI;
-    this.focus.set(this.player.body.position.x, this.player.body.position.y + 0.18, this.player.body.position.z);
+    this.focus.set(this.player.body.position.x, this.player.body.position.y + 0.08, this.player.body.position.z);
     this.rebuildRayList();
     this.buildBars();
 
     // pós-processamento
     this.post = new Post(this.renderer, this.scene, this.camera, w, h);
-    this.post.setSize(w, h);
+    this.setQuality(2);
 
     (window as any).__game = this;
     (window as any).__settings = settings;
@@ -287,15 +287,15 @@ export class Game {
       for (const o of out) if ((o[0] - x) ** 2 + (o[1] - z) ** 2 < 10 * 10) return false;
       return true;
     };
-    // 1/3 dos caracóis nascem dentro da mata escura, o resto espalhado pelo campo
-    let forestWanted = 7;
+    // 1/3 dos caracóis nascem dentro da mata, o resto espalhado na zona ativa (ação intensa mesmo em 14cm!)
+    let forestWanted = 6;
     for (let i = 1; i < n; i++) {
       const ang0 = (i / (n - 1)) * Math.PI * 2 + rnd() * 0.3;
       let placed = false;
       for (let k = 0; k < 160 && !placed; k++) {
         const ang = ang0 + (rnd() - 0.5) * (0.3 + k * 0.02);
         const wantForest = forestWanted > 0 && i % 3 === 0;
-        const r = wantForest ? 36 + rnd() * 22 : 8 + rnd() * 34;
+        const r = wantForest ? 24 + rnd() * 18 : 5 + rnd() * 24;
         const x = 2 + Math.cos(ang) * r, z = 6 + Math.sin(ang) * r;
         if (wantForest && forestness(x, z) < 0.4) continue;
         if (valid(x, z)) {
@@ -390,19 +390,19 @@ export class Game {
     const st = this.zoneState(this.matchTime);
     const sx = s.body.position.x, sz = s.body.position.z;
     if (s.aiThink <= 0) {
-      s.aiThink = 0.3 + Math.random() * 0.25;
+      s.aiThink = 0.45 + Math.random() * 0.35;
       let best: Snail | null = null, bd = 1e9;
       for (const o of this.snails) {
         if (o === s || !o.alive) continue;
         const d = Math.hypot(o.body.position.x - sx, o.body.position.z - sz);
-        if (d < bd && d < 46) {
+        if (d < bd && d < 36) {
           bd = d;
           best = o;
         }
       }
       s.aiTarget = best;
       const zd = Math.hypot(sx - Z.cx, sz - Z.cz);
-      const range = s.wtype === "sniper" ? 30 : s.wtype === "assault" ? 19 : s.wtype === "mg" ? 15 : 8;
+      const range = s.wtype === "sniper" ? 26 : s.wtype === "assault" ? 16 : s.wtype === "mg" ? 13 : 7;
       s.aiHold = false;
       s.aiGoal = null;
       s.aiPace = 0.7;
@@ -411,8 +411,8 @@ export class Game {
         s.aiGoal = new THREE.Vector2(Z.cx + (Math.random() - 0.5) * 6, Z.cz + (Math.random() - 0.5) * 6);
         s.aiPace = 1;
       } else if (best) {
-        const from = new THREE.Vector3(sx, s.body.position.y + 0.16, sz);
-        const tp = new THREE.Vector3(best.body.position.x, best.body.position.y + 0.13, best.body.position.z);
+        const from = new THREE.Vector3(sx, s.body.position.y + 0.08, sz);
+        const tp = new THREE.Vector3(best.body.position.x, best.body.position.y + 0.06, best.body.position.z);
         const dir = tp.clone().sub(from);
         const dist = dir.length();
         dir.normalize();
@@ -445,7 +445,7 @@ export class Game {
       const facing = Math.abs(angDiff(s.yaw, Math.atan2(dx, dz))) < 0.35;
       const range = s.wtype === "sniper" ? 32 : s.wtype === "assault" ? 21 : s.wtype === "mg" ? 17 : 9;
       if (s.aiFire <= 0 && s.stagger <= 0 && facing && dd < range) {
-        const aim = new THREE.Vector3(t.body.position.x, t.body.position.y + 0.12, t.body.position.z);
+        const aim = new THREE.Vector3(t.body.position.x, t.body.position.y + 0.06, t.body.position.z);
         s.tryFire(this.ctx, aim, 1.6 + dd * 0.07 + (t === this.player ? 0.6 : 0));
         s.aiFire = s.wtype === "mg" || s.wtype === "assault" ? 0.12 + Math.random() * 0.16 : 1.1 + Math.random() * 0.9;
         if ((s.wtype === "mg" || s.wtype === "assault") && Math.random() < 0.07) s.aiFire = 0.9 + Math.random();
@@ -453,18 +453,18 @@ export class Game {
     }
   }
 
-  // ---------- qualidade adaptativa (mantém o jogo fluido em qualquer máquina sem perder luneta!) ----------
+  // ---------- qualidade adaptativa (nítida sempre — sem resolução pixelada nem perda de luneta!) ----------
   setQuality(level: number) {
     this.qualityLevel = level;
     hud.quality = level;
     const dpr = window.devicePixelRatio || 1;
-    const pr = [0.6, 0.8, 1.0, Math.min(dpr, 1.25)][level];
+    const pr = [0.88, 1.0, 1.0, Math.min(dpr, 1.2)][level];
     this.renderer.setPixelRatio(Math.min(dpr, pr));
     const cw = this.container.clientWidth || window.innerWidth;
     const ch = this.container.clientHeight || window.innerHeight;
     this.renderer.setSize(cw, ch);
     this.post.setSize(cw, ch);
-    settings.post = level >= 2;
+    settings.post = level >= 3;
     this.env.sun.castShadow = level >= 1;
     const smSize = level >= 3 ? 2048 : 1024;
     if (this.env.sun.shadow.mapSize.x !== smSize) {
@@ -477,14 +477,14 @@ export class Game {
   adaptQuality(rawDt: number) {
     this.perfAcc += rawDt;
     this.perfN++;
-    if (this.perfAcc < 2.5) return;
+    if (this.perfAcc < 3.0) return;
     const fps = this.perfN / this.perfAcc;
     this.perfAcc = 0;
     this.perfN = 0;
     if (fps < 24 && this.qualityLevel > 0) {
       this.setQuality(this.qualityLevel - 1);
       this.perfGood = 0;
-    } else if (fps > 48 && this.qualityLevel < 3) {
+    } else if (fps > 45 && this.qualityLevel < 3) {
       if (++this.perfGood >= 3) {
         this.setQuality(this.qualityLevel + 1);
         this.perfGood = 0;
@@ -570,7 +570,6 @@ export class Game {
       this.started = true;
       this.keys.add(e.code);
       initAudio();
-      sfx.cue("combat_start", 12000);
       if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab"].includes(e.code)) e.preventDefault();
       if (e.code === "KeyC") this.controlled().toggleRetract();
       if (e.code === "KeyR") this.controlled().reload();
@@ -593,7 +592,6 @@ export class Game {
       if (!this.started) {
         this.started = true;
         initAudio();
-        sfx.cue("combat_start", 12000);
         return;
       }
       if (e.button === 0) {
@@ -632,7 +630,7 @@ export class Game {
     });
     this.on(window, "resize", () => this.resize());
     this.on(window, "wheel", (e: WheelEvent) => {
-      if (this.mouse.over) this.camDist = clamp(this.camDist + e.deltaY * 0.0014, 0.38, 2.4);
+      if (this.mouse.over) this.camDist = clamp(this.camDist + e.deltaY * 0.0008, 0.18, 1.4);
     });
   }
 
@@ -981,7 +979,7 @@ export class Game {
         continue;
       }
       const dx = s.body.position.x - cam.x, dz = s.body.position.z - cam.z;
-      if (dx * dx + dz * dz > 40 * 40) {
+      if (dx * dx + dz * dz > 24 * 24) {
         if (!b.hidden) {
           b.el.style.display = "none";
           b.hidden = true;
@@ -993,10 +991,10 @@ export class Game {
       if (b.lagPct < pct) b.lagPct = pct;
       b.hitFlash = Math.max(0, b.hitFlash - dt * 3.8);
 
-      v.set(s.body.position.x, s.body.position.y + 0.36, s.body.position.z);
+      v.set(s.body.position.x, s.body.position.y + 0.16, s.body.position.z);
       const d = v.distanceTo(this.camera.position);
       v.project(this.camera);
-      if (v.z > 1 || v.z < -1 || d > 38 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1) {
+      if (v.z > 1 || v.z < -1 || d > 22 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1) {
         if (!b.hidden) {
           b.el.style.display = "none";
           b.hidden = true;
@@ -1082,9 +1080,9 @@ export class Game {
 
     const hasScreenFx = this.zoomK > 0.02 || this.speedFx > 0.01 || this.hurtAmt > 0.01 || this.killFlashAmt > 0.01;
     if (this.post.gtao) this.post.gtao.enabled = settings.post && this.qualityLevel >= 3 && settings.ao;
-    this.post.bloom.enabled = settings.post && this.qualityLevel >= 2;
+    this.post.bloom.enabled = settings.post && this.qualityLevel >= 3;
     this.fx.setCamera(this.camera, this.renderer.domElement.height);
-    if ((settings.post && this.qualityLevel >= 2) || hasScreenFx) this.post.render(rawDt);
+    if ((settings.post && this.qualityLevel >= 3) || hasScreenFx) this.post.render(rawDt);
     else this.renderer.render(this.scene, this.camera);
   };
 
@@ -1147,7 +1145,7 @@ export class Game {
     }
 
     // ---- física ----
-    world.step(1 / 60, dt, 5);
+    world.step(1 / 60, dt, 2);
     this.processContacts(dt);
 
     // ---- caracóis ----
@@ -1266,17 +1264,21 @@ export class Game {
             const dir = new THREE.Vector3(b.body.position.x - a.body.position.x, 0, b.body.position.z - a.body.position.z).normalize();
             const p = new THREE.Vector3((a.body.position.x + b.body.position.x) / 2, a.body.position.y, (a.body.position.z + b.body.position.z) / 2);
             b.damage(this.ctx, (rel - 2) * 5.5, p, dir, "body", rel * 0.5, a, { ram: true });
-            this.fx.dirt(p, "leaf", 2, 10);
-            sfx.impact("rock");
-            if (a === this.player) this.ctx.shake(0.5);
+            this.fx.dirt(p, "leaf", 1.2, 6);
+            if (a === this.player || b === this.player) {
+              sfx.impact("rock");
+              if (a === this.player) this.ctx.shake(0.5);
+            }
           }
         }
       } else if (this.impactCd <= 0 && imp > 3.2 && Math.abs(eq.ni.y) < 0.6 && sn.mode === "ball") {
         this.impactCd = 0.12;
         const p = new THREE.Vector3(sn.body.position.x, sn.body.position.y, sn.body.position.z);
-        this.fx.dirt(p, "leaf", Math.min(4, imp * 0.45), 8);
-        for (let i = 0; i < 3; i++) this.fx.spark(p, new THREE.Vector3(Math.random() - 0.5, Math.random(), Math.random() - 0.5).multiplyScalar(3), 0.04, 0xffd090, 0.25);
-        sfx.thud(Math.min(1, imp / 8));
+        this.fx.dirt(p, "leaf", Math.min(2.5, imp * 0.35), 6);
+        if (sn === this.player || this.camera.position.distanceToSquared(p) < 18 * 18) {
+          for (let i = 0; i < 2; i++) this.fx.spark(p, new THREE.Vector3(Math.random() - 0.5, Math.random(), Math.random() - 0.5).multiplyScalar(2.4), 0.025, 0xffd090, 0.2);
+          sfx.thud(Math.min(1, imp / 8));
+        }
         if (sn === this.player) this.ctx.shake(Math.min(0.6, imp / 14));
       }
     }
@@ -1298,22 +1300,22 @@ export class Game {
     cam.fov = this.fov;
     cam.updateProjectionMatrix();
 
-    // Foco próximo sobre o caracol de ~35 cm (abaixo das gramas!)
+    // Foco bem próximo sobre o micro-caracol (~14 cm) abaixo das gramas gigantes!
     const fx = pl.body.position.x,
       fz = pl.body.position.z;
-    const fy = pl.body.position.y + (ball ? 0.08 : 0.105);
+    const fy = pl.body.position.y + (ball ? 0.035 : 0.048);
     const f = 1 - Math.exp(-(ball ? 8 : 10) * rawDt);
     this.focus.x += (fx - this.focus.x) * f;
     this.focus.y += (fy - this.focus.y) * (1 - Math.exp(-7 * rawDt));
     this.focus.z += (fz - this.focus.z) * f;
 
-    // Câmera próxima no modo marcha (~0.66m) + aproximação ao eixo da luneta ao mirar!
-    const userZoomOffset = (this.camDist - 0.70) * 0.65;
-    const baseDist = ball ? 0.94 + userZoomOffset : 0.66 + userZoomOffset;
-    const adsDist = isOpticRifle ? 0.07 : 0.42;
-    const dist = baseDist * (1 - this.zoomK) + adsDist * this.zoomK + this.speedFx * 0.28;
+    // Câmera rente ao chão (~0.32m) + aproximação exata na luneta ao mirar!
+    const userZoomOffset = (this.camDist - 0.34) * 0.65;
+    const baseDist = ball ? 0.44 + userZoomOffset : 0.32 + userZoomOffset;
+    const adsDist = isOpticRifle ? 0.032 : 0.20;
+    const dist = baseDist * (1 - this.zoomK) + adsDist * this.zoomK + this.speedFx * 0.18;
 
-    const targetShoulder = ball ? 0.08 : isOpticRifle ? 0.145 * (1 - this.zoomK) : 0.145 * (1 - this.zoomK * 0.15);
+    const targetShoulder = ball ? 0.035 : isOpticRifle ? 0.062 * (1 - this.zoomK) : 0.062 * (1 - this.zoomK * 0.15);
     this.shoulder += (targetShoulder - this.shoulder) * (1 - Math.exp(-10 * rawDt));
 
     const cp = Math.cos(this.pitch),
@@ -1343,8 +1345,8 @@ export class Game {
     // Altura do foco: durante ADS com rifle óptico, posiciona a altura exatamente na linha da luneta acima do casco,
     // deixando as anteninhas do caracol visíveis na frente/baixo levemente desfocadas!
     const focus = this.focus.clone();
-    focus.y += (ball ? 0.05 : 0.068) * (1 - this.zoomK) + (isOpticRifle ? 0.125 : 0.092) * this.zoomK;
-    if (pl.onWall) focus.addScaledVector(pl.surfNormal, 0.10);
+    focus.y += (ball ? 0.022 : 0.032) * (1 - this.zoomK) + (isOpticRifle ? 0.052 : 0.038) * this.zoomK;
+    if (pl.onWall) focus.addScaledVector(pl.surfNormal, 0.045);
     const desired = focus
       .clone()
       .addScaledVector(fwd, -dist)
@@ -1356,23 +1358,23 @@ export class Game {
     if (this.zoomK < 0.7 || !isOpticRifle) {
       const toCam = desired.clone().sub(focus);
       const len = toCam.length();
-      if (len > 0.05) {
+      if (len > 0.03) {
         toCam.divideScalar(len);
         this.raycaster.set(focus, toCam);
-        this.raycaster.far = len + 0.18;
-        this.raycaster.near = 0.03;
+        this.raycaster.far = len + 0.12;
+        this.raycaster.near = 0.015;
         this.raycaster.layers.set(1);
         const hits = this.raycaster.intersectObjects(this.env.props, false);
         let use = len;
         for (const h of hits) {
           if (h.object.userData.kind === "ground") continue;
-          use = Math.max(0.14, h.distance - 0.08);
+          use = Math.max(0.08, h.distance - 0.04);
           break;
         }
         pos = focus.clone().addScaledVector(toCam, use);
       }
     }
-    pos.y = Math.max(pos.y, this.env.groundHeight(pos.x, pos.z) + 0.075);
+    pos.y = Math.max(pos.y, this.env.groundHeight(pos.x, pos.z) + 0.032);
 
     // vibração / tremor
     const shake = this.shakeAmt * 0.035 + this.speedFx * 0.004;

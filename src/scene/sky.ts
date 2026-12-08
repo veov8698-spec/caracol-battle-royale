@@ -48,14 +48,14 @@ export function createSky(onEquirectReady?: (tex: THREE.Texture) => void) {
       void main(){
         vec3 d = normalize(vDir);
         float mu = max(dot(d, uSun), 0.0);
-        // Alinhamento equiretangular com nuvens volumosas reais e sol alinhado ao SUN_DIR
-        float az = atan(d.z, d.x) / 6.2831853 + 0.210 + uTime * 0.00045;
+        // Alinhamento equiretangular 2K ambientCG com sol alinhado ao SUN_DIR (sun_u=0.496, az0=0.409 -> +0.087)
+        float az = atan(d.z, d.x) / 6.2831853 + 0.087 + uTime * 0.00035;
         float el = 0.5 + asin(clamp(d.y, -1.0, 1.0)) / 3.14159265;
         vec3 photo = texture2D(uSkyTex, vec2(fract(az), clamp(el, 0.002, 0.998))).rgb;
         // Fallback gradiente enquanto decodifica + blend natural na linha do horizonte
         vec3 grad = mix(uHorizon, uZenith, pow(clamp(d.y, 0.0, 1.0), 0.52));
         float hasPhoto = step(0.001, dot(photo, vec3(1.0)));
-        vec3 col = mix(grad, photo * 1.12, hasPhoto);
+        vec3 col = mix(grad, photo * 1.08, hasPhoto);
         float horiz = 1.0 - smoothstep(-0.04, 0.09, d.y);
         col = mix(col, uHorizon * 1.04, horiz * 0.72);
         // Disco solar HDR discreto para refletir nas lentes e água
@@ -66,7 +66,7 @@ export function createSky(onEquirectReady?: (tex: THREE.Texture) => void) {
         gl_FragColor = vec4(col, 1.0);
       }`,
   });
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(1800, 48, 24), mat);
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(500, 40, 20), mat);
   mesh.renderOrder = -1000;
   mesh.frustumCulled = false;
   mesh.name = "ceu";

@@ -8,7 +8,7 @@ import { Env, CLIMB_LIMIT_R, SUN_DIR } from "./env";
 import { hud, settings } from "./store";
 import { sfx } from "./audio";
 
-export const S = 0.35; // caracóis de ~35 cm de comprimento (bem menores que 90 cm e abaixo da grama alta!)
+export const S = 0.14; // micro-caracóis (~14 cm de comprimento!) — o mapa parece gigante e você se esconde sob as gramas!
 const sm = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -614,7 +614,7 @@ export class Snail {
     this.root.add(this.shellPivot);
 
     this.mount = buildMount();
-    this.mount.root.scale.setScalar(0.58);
+    this.mount.root.scale.setScalar(0.64);
     this.mount.root.position.set(m.mount[0] - m.shellCenter[0], m.mount[1] - m.shellCenter[1] - 0.01, m.mount[2] - m.shellCenter[2]);
     this.shellPivot.add(this.mount.root);
 
@@ -671,10 +671,11 @@ export class Snail {
     const a = this.ammo[this.wtype];
     if (this.reloadT > 0 || a.mag >= this.spec.mag || a.reserve <= 0 || this.retract > 0.05 || this.mode !== "walk") return;
     this.reloadT = this.spec.reload;
-    sfx.reload(0);
-    sfx.reload(this.spec.reload * 0.45);
-    sfx.reload(this.spec.reload * 0.85);
-    if (this.controlled) sfx.cue("reload_vo", 5500);
+    if (this.controlled) {
+      sfx.reload(0);
+      sfx.reload(this.spec.reload * 0.45);
+      sfx.reload(this.spec.reload * 0.85);
+    }
   }
 
   // ---------- reset ----------
@@ -821,21 +822,22 @@ export class Snail {
     this.antR.v.add(new THREE.Vector3((Math.random() - 0.5) * 3.0 * antKick, Math.random() * 1.8 * antKick, (-1.6 - Math.random()) * antKick));
     this.lowJ.v.add(new THREE.Vector3(Math.random() - 0.5, 0, -1.2 * antKick));
 
+    const nearAud = this === ctx.player || ctx.camera.position.distanceToSquared(this.body.position) < 22 * 22;
     if (isShellHit) {
-      sfx.impact("shell");
+      if (nearAud) sfx.impact("shell");
       ctx.fx.shellHit(point, dir, opts?.normal);
       this.wet.uCrack.value = Math.min(1, Math.max(this.wet.uCrack.value, (1 - this.hp / this.maxHp) * 0.65 + 0.06));
     } else {
-      sfx.impact("flesh");
+      if (nearAud) sfx.impact("flesh");
       this.squishT = 1.0;
       this.root.updateWorldMatrix(true, false);
       this.squishLocal.copy(point);
       this.root.worldToLocal(this.squishLocal);
       this.squashV -= zNorm === "head" ? 2.4 : 1.7;
 
-      const sprayPower = zNorm === "head" ? 1.6 : clamp(0.85 + d / 45, 0.9, 1.8);
+      const sprayPower = zNorm === "head" ? 1.1 : clamp(0.65 + d / 60, 0.65, 1.3);
       ctx.fx.liquidSpray(point, dir, sprayPower, zNorm === "head");
-      ctx.env.stamp(point.x + dir.x * 0.35, point.z + dir.z * 0.35, 0.34, 0, 0.95, 0.68);
+      ctx.env.stamp(point.x + dir.x * 0.16, point.z + dir.z * 0.16, 0.16, 0, 0.95, 0.68);
       if (this.mode === "walk" && this.alive) this.retract = Math.max(this.retract, zNorm === "head" ? 0.24 : 0.16);
     }
 
@@ -855,11 +857,9 @@ export class Snail {
       this.proxies.forEach((x) => x.layers.set(2));
 
       if (this.deathKind === "curl") {
-        sfx.curlDeath();
-        ctx.fx.liquidSpray(point, dir, zNorm === "head" ? 2.4 : 1.9, zNorm === "head");
-        ctx.env.stamp(this.body.position.x, this.body.position.z, 0.65, 0, 1.0, 0.85);
-      } else if (by === ctx.player) {
-        sfx.cue("shell_crack", 3000);
+        if (nearAud) sfx.curlDeath();
+        ctx.fx.liquidSpray(point, dir, zNorm === "head" ? 1.5 : 1.2, zNorm === "head");
+        ctx.env.stamp(this.body.position.x, this.body.position.z, 0.28, 0, 1.0, 0.85);
       }
 
       const dist = by ? Math.hypot(by.body.position.x - this.body.position.x, by.body.position.z - this.body.position.z) : 0;
@@ -883,7 +883,7 @@ export class Snail {
     const a = this.ammo[this.wtype];
     if (!this.alive || this.mode !== "walk" || this.retract > 0.06 || this.reloadT > 0 || this.cooldown > 0) return false;
     if (a.mag <= 0) {
-      sfx.click();
+      if (this.controlled) sfx.click();
       this.cooldown = 0.25;
       this.reload();
       return false;
@@ -904,40 +904,45 @@ export class Snail {
     let baseDir = muzzleFwd;
     if (aimPoint) {
       const toAim = aimPoint.clone().sub(mp);
-      if (toAim.lengthSq() > 0.25) {
+      if (toAim.lengthSq() > 0.09) {
         toAim.normalize();
         if (toAim.dot(muzzleFwd) > 0.35) baseDir = toAim;
       }
     }
 
+    const distCam = ctx.camera.position.distanceTo(mp);
     w.flash.visible = true;
     w.flash.rotation.z = Math.random() * 6;
-    w.flash.scale.setScalar(spec.pellets > 1 ? 1.25 : this.wtype === "sniper" ? 1.45 : 0.95);
-    ctx.fx.flash(mp, 10 * spec.vol);
-    ctx.fx.flashGlow(mp, 0.3 * spec.vol);
-    const puffN = this.wtype === "sniper" || spec.pellets > 1 ? 4 : 2;
-    for (let i = 0; i < puffN; i++) {
-      ctx.fx.puff(
-        mp,
-        _v2
-          .copy(baseDir)
-          .multiplyScalar(1.1 + Math.random() * 1.1)
-          .add(_v3.set((Math.random() - 0.5) * 0.28, 0.16 + Math.random() * 0.26, (Math.random() - 0.5) * 0.28)),
-        0.045,
-        3.6,
-        0xc8c7bc,
-        0.24,
-        0.9 + Math.random() * 0.5,
-        1.4,
-        -0.14
-      );
-    }
-    if (this.wtype === "sniper" || this.wtype === "shotgun") {
-      ctx.fx.impactRing(mp, baseDir, 0xffd288, this.wtype === "sniper" ? 0.18 : 0.14, 0.1);
+    w.flash.scale.setScalar(spec.pellets > 1 ? 1.0 : this.wtype === "sniper" ? 1.15 : 0.8);
+    if (distCam < 28 || this === ctx.player) {
+      ctx.fx.flash(mp, 6 * spec.vol);
+      ctx.fx.flashGlow(mp, 0.14 * spec.vol);
+      const puffN = this.wtype === "sniper" || spec.pellets > 1 ? 3 : 1;
+      for (let i = 0; i < puffN; i++) {
+        ctx.fx.puff(
+          mp,
+          _v2
+            .copy(baseDir)
+            .multiplyScalar(0.75 + Math.random() * 0.7)
+            .add(_v3.set((Math.random() - 0.5) * 0.14, 0.09 + Math.random() * 0.14, (Math.random() - 0.5) * 0.14)),
+          0.022,
+          2.6,
+          0xc8c7bc,
+          0.2,
+          0.75 + Math.random() * 0.4,
+          1.1,
+          -0.1
+        );
+      }
+      if (this.wtype === "sniper" || this.wtype === "shotgun") {
+        ctx.fx.impactRing(mp, baseDir, 0xffd288, this.wtype === "sniper" ? 0.09 : 0.07, 0.09);
+      }
     }
 
-    const distCam = ctx.camera.position.distanceTo(mp);
-    sfx.shot(this.wtype, spec.vol * (this === ctx.player ? 1 : clamp(1.4 / (1 + distCam * 0.12), 0.2, 0.7)));
+    if (this === ctx.player || distCam < 30) {
+      const shotVol = this === ctx.player ? 1 : clamp((1 - distCam / 30) * 0.58, 0, 0.58);
+      if (shotVol > 0.03) sfx.shot(this.wtype, spec.vol * shotVol);
+    }
 
     const mulSpread = (1 + this.speed * 0.1 + (this.heat > 0.8 ? 0.5 : 0)) * accuracy;
     for (let p = 0; p < spec.pellets; p++) {
@@ -949,21 +954,25 @@ export class Snail {
       d.normalize();
       const hit = ctx.raycast(mp, d, this, 150);
       const end = hit ? hit.point : mp.clone().addScaledVector(d, 120);
-      ctx.fx.tracer(mp, end, spec.tracerSpeed, spec.pellets > 1 ? 0.9 : this.wtype === "sniper" ? 2.4 : 1.7, spec.pellets > 1 ? 0.005 : this.wtype === "sniper" ? 0.009 : 0.007);
+      ctx.fx.tracer(mp, end, spec.tracerSpeed, spec.pellets > 1 ? 0.65 : this.wtype === "sniper" ? 1.5 : 1.1, spec.pellets > 1 ? 0.0025 : this.wtype === "sniper" ? 0.0045 : 0.0035);
       if (hit) this.applyHit(ctx, hit, d, spec, isAiming);
     }
 
-    const eject = () => {
-      w.eject.updateWorldMatrix(true, false);
-      const ep = _v.setFromMatrixPosition(w.eject.matrixWorld).clone();
-      const eq = _q2.setFromRotationMatrix(w.eject.matrixWorld);
-      const vel = new THREE.Vector3(1.7 + Math.random() * 1.2, 1.7 + Math.random() * 1.2, -(0.8 + Math.random() * 1.3)).applyQuaternion(eq);
-      ctx.fx.casing(ep, vel, spec.casing);
-    };
-    if (this.wtype === "shotgun") {
+    if (this === ctx.player || distCam < 16) {
+      const eject = () => {
+        w.eject.updateWorldMatrix(true, false);
+        const ep = _v.setFromMatrixPosition(w.eject.matrixWorld).clone();
+        const eq = _q2.setFromRotationMatrix(w.eject.matrixWorld);
+        const vel = new THREE.Vector3(1.1 + Math.random() * 0.8, 1.1 + Math.random() * 0.8, -(0.6 + Math.random() * 0.8)).applyQuaternion(eq);
+        ctx.fx.casing(ep, vel, spec.casing);
+      };
+      if (this.wtype === "shotgun") {
+        this.pumpT = 1;
+        this.timers.push({ t: 0.36, fn: eject });
+      } else eject();
+    } else if (this.wtype === "shotgun") {
       this.pumpT = 1;
-      this.timers.push({ t: 0.36, fn: eject });
-    } else eject();
+    }
 
     const k = spec.kick * settings.recoil;
     this.tiltV.x -= 0.48 * k;
@@ -980,42 +989,45 @@ export class Snail {
   }
 
   applyHit(ctx: Ctx, hit: Hit, dir: THREE.Vector3, spec: { dmg: number; impulse: number }, isAiming = false) {
+    const hearHit = this === ctx.player || ctx.camera.position.distanceToSquared(hit.point) < 22 * 22;
     if (hit.kind === "snail" && hit.snail) {
       hit.snail.damage(ctx, spec.dmg * (this.controlled ? 1 : hit.snail.controlled ? 0.3 : 0.85), hit.point, dir, hit.zone ?? "body", spec.impulse, this, {
         normal: hit.normal,
         aiming: isAiming,
       });
     } else if (hit.kind === "frog") {
-      ctx.fx.dirt(hit.point, "mud", 1.5, 10, hit.normal);
-      sfx.impact("mud");
+      ctx.fx.dirt(hit.point, "mud", 1.1, 8, hit.normal);
+      if (hearHit) sfx.impact("mud");
       (ctx as any).hitFrog?.(hit.object.userData.frog, hit.point, dir, this);
     } else if (hit.kind === "ground") {
       const t = ctx.env.terrain(hit.point.x, hit.point.z);
       const kind = t.sand > 0.5 ? "sand" : t.mud > 0.4 ? "mud" : "leaf";
-      ctx.fx.dirt(hit.point, kind, 1.85, 8, hit.normal);
-      ctx.env.stamp(hit.point.x, hit.point.z, 0.16, 0.5, 0.45);
-      sfx.impact("mud");
+      ctx.fx.dirt(hit.point, kind, 1.0, 5, hit.normal);
+      ctx.env.stamp(hit.point.x, hit.point.z, 0.09, 0.4, 0.45);
+      if (hearHit) sfx.impact("mud");
     } else {
       const isWood = hit.kind === "wood";
-      ctx.fx.dirt(hit.point, "leaf", isWood ? 1.5 : 1.2, isWood ? 6 : 4, hit.normal);
-      for (let i = 0; i < (isWood ? 6 : 5); i++) {
-        ctx.fx.spark(
-          hit.point,
-          _v2
-            .copy(hit.normal)
-            .multiplyScalar(2.4)
-            .add(_v3.set(Math.random() - 0.5, Math.random() * 1.2, Math.random() - 0.5).multiplyScalar(2.4)),
-          0.045,
-          hit.kind === "rock" ? 0xffd590 : 0xd49c5a,
-          0.26
-        );
+      ctx.fx.dirt(hit.point, "leaf", isWood ? 0.9 : 0.7, isWood ? 4 : 3, hit.normal);
+      if (hearHit) {
+        for (let i = 0; i < (isWood ? 4 : 3); i++) {
+          ctx.fx.spark(
+            hit.point,
+            _v2
+              .copy(hit.normal)
+              .multiplyScalar(1.8)
+              .add(_v3.set(Math.random() - 0.5, Math.random() * 1.0, Math.random() - 0.5).multiplyScalar(1.8)),
+            0.03,
+            hit.kind === "rock" ? 0xffd590 : 0xd49c5a,
+            0.2
+          );
+        }
+        sfx.impact(hit.kind === "rock" ? "rock" : isWood ? "wood" : "mud");
       }
-      sfx.impact(hit.kind === "rock" ? "rock" : isWood ? "wood" : "mud");
       const dyn = (hit.object.userData as any).dyn as CANNON.Body | undefined;
       if (dyn) {
         dyn.wakeUp();
         dyn.applyImpulse(
-          new CANNON.Vec3(dir.x * spec.impulse * 0.12, dir.y * spec.impulse * 0.12 + 0.06, dir.z * spec.impulse * 0.12),
+          new CANNON.Vec3(dir.x * spec.impulse * 0.1, dir.y * spec.impulse * 0.1 + 0.04, dir.z * spec.impulse * 0.1),
           new CANNON.Vec3(hit.point.x - dyn.position.x, hit.point.y - dyn.position.y, hit.point.z - dyn.position.z)
         );
       }
@@ -1047,8 +1059,10 @@ export class Snail {
   // ---------- Sistema Real de Conformação 7-Pontos + Escalada em Troncos, Pedras e Árvores (ZERO clipping!) ----------
   updateSurfaceClimb(dt: number, ctx: Ctx, input: Input | null, moving: boolean, dirx: number, dirz: number) {
     this.wallDetachCd = Math.max(0, this.wallDetachCd - dt);
+    const bp = _v4.set(this.body.position.x, this.body.position.y, this.body.position.z);
+    const farBot = !this.controlled && ctx.camera.position.distanceToSquared(bp) > 18 * 18;
 
-    if (!settings.climb || this.mode !== "walk" || !this.alive) {
+    if (!settings.climb || this.mode !== "walk" || !this.alive || farBot) {
       this.climbing = false;
       this.onWall = false;
       this.hasSurfHit = false;
@@ -1060,7 +1074,6 @@ export class Snail {
     }
 
     const body = this.body;
-    const bp = _v4.set(body.position.x, body.position.y, body.position.z);
     const up = this.surfNormal;
 
     // 1) Calcula o vetor frontal tangente atual sobre a superfície
@@ -1098,11 +1111,11 @@ export class Snail {
 
     const fwd = this.surfFwd;
 
-    // 2) Sondagem de ANTECIPAÇÃO antes de encostar na árvore/tronco/pedra/parede (escala 35 cm)
-    const chest = _v.copy(bp).addScaledVector(fwd, 0.07).addScaledVector(up, -this.R * 0.22);
-    const fwdHit = ctx.raycastEnv(chest, fwd, 0.48);
+    // 2) Sondagem de ANTECIPAÇÃO antes de encostar na árvore/tronco/pedra/parede (escala ~14 cm)
+    const chest = _v.copy(bp).addScaledVector(fwd, 0.035).addScaledVector(up, -this.R * 0.22);
+    const fwdHit = ctx.raycastEnv(chest, fwd, 0.24);
     const highDir = _v2.copy(fwd).addScaledVector(up, 0.36).normalize();
-    const highHit = ctx.raycastEnv(chest, highDir, 0.52);
+    const highHit = ctx.raycastEnv(chest, highDir, 0.27);
     const aheadHit = fwdHit && fwdHit.kind !== "ground" ? fwdHit : highHit && highHit.kind !== "ground" ? highHit : null;
 
     // Quanto o caracol está se aproximando de uma superfície mais alta / parede / árvore
@@ -1110,7 +1123,7 @@ export class Snail {
     if (aheadHit && this.wallDetachCd <= 0 && this.retract < 0.08) {
       const sameWall = aheadHit.normal.dot(up) > 0.85;
       if (!sameWall) {
-        const prox = clamp(1 - (aheadHit.dist - 0.06) / 0.38, 0, 1);
+        const prox = clamp(1 - (aheadHit.dist - 0.03) / 0.19, 0, 1);
         const pushing = moving ? 1.0 : 0.45;
         targetApproach = prox * pushing;
       }
@@ -1118,12 +1131,12 @@ export class Snail {
     this.approachK += (targetApproach - this.approachK) * (1 - Math.exp(-7.5 * dt));
 
     // 3) Transição suave de aderência (para subir troncos, pedras, caixotes e árvores!)
-    const bellyOrig = _v.copy(bp).addScaledVector(up, 0.22);
+    const bellyOrig = _v.copy(bp).addScaledVector(up, 0.11);
     const downDir = _v2.copy(up).negate();
-    const bellyHit = ctx.raycastEnv(bellyOrig, downDir, 0.85);
+    const bellyHit = ctx.raycastEnv(bellyOrig, downDir, 0.45);
 
     const pushingForward = moving && (this.onWall ? (input ? input.mz > 0.1 || Math.abs(input.mx) > 0.1 : true) : Math.sin(this.yaw) * dirx + Math.cos(this.yaw) * dirz > 0.15);
-    if (aheadHit && aheadHit.dist < 0.46 && pushingForward && this.wallDetachCd <= 0 && this.retract < 0.08 && bp.y < 8.5) {
+    if (aheadHit && aheadHit.dist < 0.22 && pushingForward && this.wallDetachCd <= 0 && this.retract < 0.08 && bp.y < 8.5) {
       if (aheadHit.normal.y > -0.18 && aheadHit.normal.dot(up) < 0.88) {
         this.surfTargetNormal.copy(aheadHit.normal).normalize();
         this.surfPos.copy(aheadHit.point);
@@ -1159,7 +1172,7 @@ export class Snail {
 
     // Desgruda da árvore ao descer até o chão ou atingir topo máximo
     if (this.onWall) {
-      const groundCheck = ctx.raycastEnv(bp, WORLD_DOWN, this.R + 0.14);
+      const groundCheck = ctx.raycastEnv(bp, WORLD_DOWN, this.R + 0.08);
       const wantsDown = input ? input.mz < -0.2 : false;
       if ((groundCheck && groundCheck.kind === "ground" && wantsDown) || bp.y > 7.2) {
         if (groundCheck && groundCheck.kind === "ground" && wantsDown) {
@@ -1189,7 +1202,7 @@ export class Snail {
         // Anula a gravidade enquanto o caracol está grudado no tronco da árvore!
         body.velocity.y += 9.82 * settings.gravity * dt;
         // Move suavemente sobre a casca da árvore conforme WASD
-        const wallSpd = 1.65 * settings.speed;
+        const wallSpd = 1.15 * settings.speed;
         const mz = input ? input.mz : 0;
         const mx = input ? input.mx : 0;
         const wUp = _v2.copy(WORLD_UP).addScaledVector(this.surfNormal, -this.surfNormal.y).normalize();
@@ -1216,8 +1229,8 @@ export class Snail {
           body.position.y += this.surfNormal.y * corrAlongN * 0.42;
           body.position.z += this.surfNormal.z * corrAlongN * 0.42;
         }
-        if (aheadHit && aheadHit.dist < 0.44 && pushingForward) {
-          const liftV = clamp(1.9 * settings.speed, 0.8, 2.6);
+        if (aheadHit && aheadHit.dist < 0.21 && pushingForward) {
+          const liftV = clamp(1.4 * settings.speed, 0.6, 2.0);
           body.velocity.y += (liftV - body.velocity.y) * Math.min(1, dt * 10);
         }
         this.grounded = true;
@@ -1239,8 +1252,8 @@ export class Snail {
       for (let i = 0; i < SPINE_N; i++) {
         const u = i / (SPINE_N - 1);
         const zOff = zMin + (zMax - zMin) * u;
-        const pSample = _v.copy(rootPos).addScaledVector(fwd, zOff).addScaledVector(this.surfNormal, 0.22);
-        const sh = ctx.raycastEnv(pSample, rayNegN, 0.55);
+        const pSample = _v.copy(rootPos).addScaledVector(fwd, zOff).addScaledVector(this.surfNormal, 0.11);
+        const sh = ctx.raycastEnv(pSample, rayNegN, 0.28);
         let rawH = 0;
         if (sh) {
           const dx = sh.point.x - rootPos.x;
@@ -1390,12 +1403,12 @@ export class Snail {
       if (this.controlled || this.climbProbeT <= 0) {
         const cp = ctx.camera.position;
         const dist2 = (cp.x - px) ** 2 + (cp.z - pz) ** 2;
-        this.climbProbeT = this.controlled ? 0 : dist2 > 32 * 32 ? 0.22 : 0.10;
+        this.climbProbeT = this.controlled ? 0 : dist2 > 18 * 18 ? 0.35 : 0.12;
         this.updateSurfaceClimb(dt, ctx, input, moving, dirx, dirz);
       }
 
-      // ---- 2) Movimento horizontal e curvas naturais (escala 35 cm) ----
-      let maxV = 1.48 * settings.speed * terrainSpeed * (aiming ? 0.65 : 1) * (this.climbing ? 0.88 : 1);
+      // ---- 2) Movimento horizontal e curvas naturais (escala ~14 cm) ----
+      let maxV = 1.05 * settings.speed * terrainSpeed * (aiming ? 0.65 : 1) * (this.climbing ? 0.88 : 1);
       if (this.dash > 0) maxV *= 2.6;
 
       let targetHeading = this.heading;
@@ -1503,15 +1516,15 @@ export class Snail {
       if (ctl && input!.jump && (this.grounded || this.climbing || this.onWall) && this.jumpPre <= 0 && canMove) {
         if (this.onWall) {
           // Salta para fora do tronco da árvore!
-          body.velocity.x = this.surfNormal.x * 2.8;
-          body.velocity.y = 3.2 * Math.sqrt(settings.impulse);
-          body.velocity.z = this.surfNormal.z * 2.8;
+          body.velocity.x = this.surfNormal.x * 2.1;
+          body.velocity.y = 2.5 * Math.sqrt(settings.impulse);
+          body.velocity.z = this.surfNormal.z * 2.1;
           this.onWall = false;
           this.climbing = false;
           this.surfTargetNormal.copy(WORLD_UP);
           this.wallDetachCd = 0.55;
           this.squashV += 1.4;
-          sfx.thud(0.45);
+          sfx.thud(0.4);
         } else {
           this.jumpPre = 0.14;
           this.squashV -= 1.3;
@@ -1521,18 +1534,18 @@ export class Snail {
       if (input && this.mode === "walk" && input.boost && this.dashCd <= 0 && canMove && (dirx || dirz) && !this.onWall) {
         this.dash = 0.32;
         this.dashCd = 1.8 / Math.max(0.4, settings.impulse);
-        const dy = Math.max(ctx.env.groundHeight(px, pz) + 0.04, body.position.y - this.R);
-        ctx.fx.dirt(_v.set(px, dy, pz), tr.sand > 0.4 ? "sand" : tr.mud > 0.3 ? "mud" : "leaf", 1.5, 8);
+        const dy = Math.max(ctx.env.groundHeight(px, pz) + 0.02, body.position.y - this.R);
+        ctx.fx.dirt(_v.set(px, dy, pz), tr.sand > 0.4 ? "sand" : tr.mud > 0.3 ? "mud" : "leaf", 0.9, 6);
         sfx.squelch();
       }
       if (this.jumpPre > 0) {
         this.jumpPre -= dt;
         if (this.jumpPre <= 0) {
-          body.velocity.y = 3.1 * Math.sqrt(settings.impulse) * (1 - tr.mud * 0.15);
+          body.velocity.y = 2.45 * Math.sqrt(settings.impulse) * (1 - tr.mud * 0.15);
           this.squashV += 1.4;
-          const dy = Math.max(ctx.env.groundHeight(px, pz) + 0.04, body.position.y - this.R);
-          ctx.fx.dirt(_v.set(px, dy, pz), tr.sand > 0.4 ? "sand" : tr.mud > 0.3 ? "mud" : "leaf", 1.6, 9);
-          sfx.thud(0.4);
+          const dy = Math.max(ctx.env.groundHeight(px, pz) + 0.02, body.position.y - this.R);
+          ctx.fx.dirt(_v.set(px, dy, pz), tr.sand > 0.4 ? "sand" : tr.mud > 0.3 ? "mud" : "leaf", 1.0, 6);
+          sfx.thud(0.35);
         }
       }
 
@@ -1580,13 +1593,13 @@ export class Snail {
 
     if (!this.wasGrounded && this.grounded && this.lastVy < -2.2 && !this.onWall) {
       const p = clamp(-this.lastVy / 8, 0.2, 1.4);
-      const dy = Math.max(ctx.env.groundHeight(body.position.x, body.position.z) + 0.04, body.position.y - this.R);
-      ctx.fx.dirt(_v.set(body.position.x, dy, body.position.z), tr.sand > 0.4 ? "sand" : tr.mud > 0.3 ? "mud" : "leaf", 1.5 + p * 2.2, 14 + Math.round(p * 14));
-      sfx.thud(p);
+      const dy = Math.max(ctx.env.groundHeight(body.position.x, body.position.z) + 0.02, body.position.y - this.R);
+      ctx.fx.dirt(_v.set(body.position.x, dy, body.position.z), tr.sand > 0.4 ? "sand" : tr.mud > 0.3 ? "mud" : "leaf", 0.8 + p * 1.1, 8);
+      if (this === ctx.player || ctx.camera.position.distanceToSquared(body.position) < 20 * 20) sfx.thud(p * 0.7);
       this.squashV -= 2.2 * p;
       this.shellSwayV.x += 1.4 * p;
-      ctx.env.stamp(body.position.x, body.position.z, 0.5 * p + 0.3, 0.55 + tr.mud * 0.4, 0.6);
-      if (this === ctx.player) ctx.shake(0.5 * p);
+      ctx.env.stamp(body.position.x, body.position.z, 0.22 * p + 0.12, 0.55 + tr.mud * 0.4, 0.6);
+      if (this === ctx.player) ctx.shake(0.4 * p);
     }
     this.wasGrounded = this.grounded;
     this.lastVy = body.velocity.y;
@@ -1796,7 +1809,7 @@ export class Snail {
 
   shatter(ctx: Ctx) {
     this.shattered = true;
-    sfx.crack();
+    if (this === ctx.player || ctx.camera.position.distanceToSquared(this.body.position) < 22 * 22) sfx.crack();
     const frags = fragments(this.model);
     this.shell.updateWorldMatrix(true, false);
     this.gear.updateWorldMatrix(true, false);
@@ -1890,9 +1903,12 @@ export class Snail {
         }
       }
       if (spd > 0.1 && !this.climbing) {
-        const wd = 0.17 * S;
-        const ty = Math.max(env.groundHeight(b.position.x, b.position.z) + 0.018, b.position.y - this.R + 0.015);
-        this.trail.add(b.position.x - Math.sin(this.yaw) * 0.3 * S, b.position.z - Math.cos(this.yaw) * 0.3 * S, Math.sin(this.yaw), Math.cos(this.yaw), ty, wd);
+        const nearTrail = this.controlled || ctx.camera.position.distanceToSquared(b.position) < 24 * 24;
+        if (nearTrail) {
+          const wd = 0.17 * S;
+          const ty = Math.max(env.groundHeight(b.position.x, b.position.z) + 0.008, b.position.y - this.R + 0.006);
+          this.trail.add(b.position.x - Math.sin(this.yaw) * 0.3 * S, b.position.z - Math.cos(this.yaw) * 0.3 * S, Math.sin(this.yaw), Math.cos(this.yaw), ty, wd);
+        }
         this.rollSnd -= dt;
         if (tr.mud > 0.4 && this.rollSnd <= 0 && this === ctx.player) {
           this.rollSnd = 0.45;
@@ -2039,16 +2055,25 @@ export class Snail {
     const tgtJ = _v3.set(Math.sin(t * 3.1) * 0.01 + this.nearTrackX * 0.015 * nw, Math.cos(t * 2.3) * 0.006, -this.fwdSpeed * 0.006 + nw * 0.012);
     this.lowJ.step(dt, tgtJ, 120, 9, 0.04);
 
-    // Arma + reflexos solares vivos nas lentes das miras em 3ª pessoa!
-    this.animateWeapon(dt, ctx, input, aimPoint);
-
-    // Deformação orgânica 7-pontos (otimizada: alvos distantes parados rodam a 1/4 da taxa!)
+    // LOD + visibilidade por distância para alto FPS mesmo com 20 caracóis!
     this.normalTick++;
     const cp = ctx.camera.position, bpz = this.body.position;
     const cd2 = (cp.x - bpz.x) ** 2 + (cp.z - bpz.z) ** 2;
-    const lodN = cd2 > 80 * 80 ? 16 : cd2 > 40 * 40 ? 8 : 4;
-    const near = cd2 < 40 * 40;
-    if (this.controlled || (near && (sK > 0.05 || this.squishT > 0 || this.retract > 0 || this.climbing || this.approachK > 0.02)) || this.normalTick % lodN === 0) {
+    const nearSkin = this.controlled || cd2 < 24 * 24;
+    const shadowOn = this.controlled || cd2 < 14 * 14;
+    if (this.skin.castShadow !== shadowOn) {
+      this.skin.castShadow = this.shell.castShadow = this.gear.castShadow = shadowOn;
+    }
+    this.mount.root.visible = this.alive && (this.controlled || cd2 < 32 * 32);
+    this.gear.visible = this.controlled || cd2 < 26 * 26;
+    this.innerCore.visible = this.torsoBridge.visible = this.controlled || cd2 < 20 * 20;
+
+    if (this.mount.root.visible) {
+      this.animateWeapon(dt, ctx, input, aimPoint);
+    }
+
+    const lodN = cd2 > 45 * 45 ? 24 : cd2 > 24 * 24 ? 12 : 4;
+    if (this.controlled || (nearSkin && (sK > 0.05 || this.squishT > 0 || this.retract > 0 || this.climbing || this.approachK > 0.02)) || this.normalTick % lodN === 0) {
       this.deformSkin(dt, t, sK);
     }
 
@@ -2073,7 +2098,7 @@ export class Snail {
     const fold = sm(0.25, 0.8, this.retract);
     let target: THREE.Vector3 | null = aimPoint;
     if (!target && this.alive && this.mode === "walk" && ctx.player && ctx.player !== this && ctx.player.alive) {
-      target = _v3.set(ctx.player.body.position.x, ctx.player.body.position.y + 0.2, ctx.player.body.position.z);
+      target = _v3.set(ctx.player.body.position.x, ctx.player.body.position.y + 0.08, ctx.player.body.position.z);
     }
     m.root.updateWorldMatrix(true, false);
     let yawT = this.aimYaw,

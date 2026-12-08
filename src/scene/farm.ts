@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { mulberry32, rr, fbm, smoothstep, type Rng } from "./noise";
 import { H, GARDEN, HOUSE, houseToWorld, normalAt, PUDDLES } from "./terrain";
 import { register, REGISTRY, type Placed } from "./layout";
@@ -624,7 +625,7 @@ export function createHens() {
         for (const a of avoid) {
           const ox = h.m.position.x - a.x, oz = h.m.position.z - a.z;
           const od = Math.hypot(ox, oz);
-          const minD = a.r + 0.42;
+          const minD = a.r + 0.35;
           if (od < minD) {
             const nx = od > 1e-4 ? ox / od : 1;
             const nz = od > 1e-4 ? oz / od : 0;
@@ -670,9 +671,10 @@ export function createPuddles() {
   group.name = "pocas";
   const mat = new THREE.MeshStandardMaterial({ color: srgb(0.16, 0.12, 0.09), roughness: 0.05, metalness: 0, transparent: true, opacity: 0.6, envMapIntensity: 0.35, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false });
   const spots = PUDDLES;
+  const geos: THREE.BufferGeometry[] = [];
   for (const [x, z, r] of spots) {
     const shape = new THREE.Shape();
-    const n = 24;
+    const n = 20;
     const ph = rng() * 6;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2;
@@ -683,16 +685,19 @@ export function createPuddles() {
     const g = new THREE.ShapeGeometry(shape, 2);
     g.rotateX(-Math.PI / 2);
     const p = g.attributes.position;
-    // acompanha o terreno, ligeiramente acima
     let miny = 1e9;
     for (let i = 0; i < p.count; i++) miny = Math.min(miny, H(x + p.getX(i), z + p.getZ(i)));
     for (let i = 0; i < p.count; i++) p.setY(i, Math.max(miny + 0.025, H(x + p.getX(i), z + p.getZ(i)) + 0.008));
+    g.translate(x, 0, z);
     g.computeVertexNormals();
-    const m = new THREE.Mesh(g, mat);
-    m.position.set(x, 0, z);
+    geos.push(g);
+  }
+  const merged = mergeGeometries(geos, false);
+  if (merged) {
+    const m = new THREE.Mesh(merged, mat);
     m.receiveShadow = true;
     m.renderOrder = 2;
-    m.name = "poca";
+    m.name = "pocas";
     group.add(m);
   }
   void normalAt;
