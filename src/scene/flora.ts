@@ -18,9 +18,9 @@ export function tuftGeometry(seed: number, blades = 11) {
     const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
     const tan = new THREE.Vector3(-dir.z, 0, dir.x);
     const base = dir.clone().multiplyScalar(off);
-    const h = rr(rng, 0.5, 1.0);
-    const lean = rr(rng, 0.05, 0.38);
-    const w = rr(rng, 0.007, 0.013);
+    const h = rr(rng, 0.56, 1.08);
+    const lean = rr(rng, 0.05, 0.36);
+    const w = rr(rng, 0.009, 0.0155);
     const nrm = dir.clone().multiplyScalar(0.3).add(new THREE.Vector3(0, 0.9, 0)).normalize();
     const p = (t: number) => base.clone().addScaledVector(dir, lean * t * t * h).add(new THREE.Vector3(0, h * t, 0));
     const col = (k: number): [number, number, number] => [k, k, k * 0.92];
@@ -37,22 +37,13 @@ export function tuftGeometry(seed: number, blades = 11) {
   return b.build();
 }
 
-export function createGrass(count = 30000) {
+export function createGrass(count = 11500) {
   const rng = mulberry32(777);
   const geo = [tuftGeometry(1), tuftGeometry(2), tuftGeometry(3)];
   const mat = grassMaterial();
-  const per = Math.ceil(count / 3);
-  const meshes = geo.map((g) => {
-    const im = new THREE.InstancedMesh(g, mat, per);
-    im.count = 0;
-    im.receiveShadow = false;
-    im.castShadow = false;
-    im.frustumCulled = false;
-    im.name = "grama";
-    return im;
-  });
+  const GRID = 4;
+  const buckets: { m: THREE.Matrix4; c: THREE.Color }[][] = Array.from({ length: GRID * GRID }, () => []);
   const dummy = new THREE.Object3D();
-  const col = new THREE.Color();
   let placed = 0;
   let tries = 0;
   while (placed < count && tries < count * 14) {
@@ -69,26 +60,37 @@ export function createGrass(count = 30000) {
     if (ds < 4) dens *= 0.8 + 0.5 * (1 - ds / 4);
     if (rng() > dens) continue;
     const y = H(x, z);
-    const hMul = 0.35 + 0.65 * Math.pow(fbm(x * 0.045 + 3, z * 0.045, 3, 14), 1.4) * 1.5 + (ds < 6 ? 0.25 : 0) + (fo > 0.3 ? 0.1 : 0);
-    const sx = rr(rng, 1.5, 2.6);
+    const hMul = 0.45 + 0.62 * Math.pow(fbm(x * 0.045 + 3, z * 0.045, 3, 14), 1.35) * 1.45 + (ds < 6 ? 0.24 : 0) + (fo > 0.3 ? 0.12 : 0);
+    const sx = rr(rng, 1.55, 2.65);
     dummy.position.set(x, y - 0.03, z);
     dummy.rotation.set((rng() - 0.5) * 0.15, rng() * 6.28, (rng() - 0.5) * 0.15);
-    dummy.scale.set(sx, clamp(hMul * rr(rng, 0.55, 1.1), 0.18, 1.1), sx);
+    // Grama mais alta que os caracóis (~45–90 cm)
+    dummy.scale.set(sx, clamp(hMul * rr(rng, 0.64, 1.22), 0.36, 1.24), sx);
     dummy.updateMatrix();
-    const mi = placed % 3;
-    const mesh = meshes[mi];
-    mesh.setMatrixAt(mesh.count, dummy.matrix);
-    // cor: varia entre verde vivo, oliva e seco
     const dry = smoothstep(0.55, 0.8, fbm(x * 0.06, z * 0.06, 3, 15));
-    col.copy(srgb(0.22 + rng() * 0.09 + dry * 0.2, 0.32 + rng() * 0.09, 0.07 + rng() * 0.04));
-    col.multiplyScalar(1.1 + rng() * 0.5);
-    mesh.setColorAt(mesh.count, col);
-    mesh.count++;
+    const col = srgb(0.22 + rng() * 0.09 + dry * 0.2, 0.32 + rng() * 0.09, 0.07 + rng() * 0.04).multiplyScalar(1.1 + rng() * 0.5);
+    const cx = clamp(Math.floor(((x + 50) / 104) * GRID), 0, GRID - 1);
+    const cz = clamp(Math.floor(((z + 24) / 78) * GRID), 0, GRID - 1);
+    buckets[cz * GRID + cx].push({ m: dummy.matrix.clone(), c: col });
     placed++;
   }
-  meshes.forEach((m) => {
-    m.instanceMatrix.needsUpdate = true;
-    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  const meshes: THREE.InstancedMesh[] = [];
+  buckets.forEach((items, bi) => {
+    if (!items.length) return;
+    const im = new THREE.InstancedMesh(geo[bi % 3], mat, items.length);
+    items.forEach((it, i) => {
+      im.setMatrixAt(i, it.m);
+      im.setColorAt(i, it.c);
+    });
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.computeBoundingSphere();
+    if (im.boundingSphere) im.boundingSphere.radius += 1.6;
+    im.receiveShadow = false;
+    im.castShadow = false;
+    im.frustumCulled = true;
+    im.name = "grama";
+    meshes.push(im);
   });
   return { meshes, count: placed };
 }
@@ -163,6 +165,9 @@ export function createFlowers(count = 2200) {
   im.count = n;
   im.instanceMatrix.needsUpdate = true;
   if (im.instanceColor) im.instanceColor.needsUpdate = true;
+  im.computeBoundingSphere();
+  if (im.boundingSphere) im.boundingSphere.radius += 1.5;
+  im.frustumCulled = true;
   im.name = "flores";
   return { meshes: [im], count: n };
 }
@@ -216,6 +221,9 @@ export function createLitter(tex: THREE.Texture, count = 4200) {
   meshes.forEach((m) => {
     m.instanceMatrix.needsUpdate = true;
     if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    m.computeBoundingSphere();
+    if (m.boundingSphere) m.boundingSphere.radius += 1.2;
+    m.frustumCulled = true;
   });
   return { meshes, count: n };
 }
@@ -317,6 +325,8 @@ export function createRocks(mat: THREE.Material) {
     });
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.computeBoundingSphere();
+    if (im.boundingSphere) im.boundingSphere.radius += 4.0;
     return im;
   });
   void waterY;

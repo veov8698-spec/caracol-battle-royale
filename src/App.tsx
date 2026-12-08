@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Game } from "./game/game";
-import { hud, settings } from "./game/store";
+import { api, hud, settings } from "./game/store";
 import DevPanel from "./components/DevPanel";
 import TacticalScope from "./components/TacticalScope";
 import KillBanner from "./components/KillBanner";
+import Minimap from "./components/Minimap";
 import { KeyIcons, SnailIcon, WeaponIcon } from "./components/Icons";
 
 function KeyTile({ k, label, icon, active, fill }: { k: string; label: string; icon: React.ReactNode; active?: boolean; fill?: number }) {
@@ -78,10 +79,10 @@ export default function App() {
         {/* ---- topo esquerdo ---- */}
         <div className="absolute left-4 top-4 z-20 flex flex-col gap-2">
           <div className="w-[272px] rounded-md border border-white/10 bg-[#080d08]/70 px-3 py-2 backdrop-blur-md">
-            <div className="text-[15px] font-extrabold tracking-[0.08em]">SNAIL COMBAT LAB</div>
+            <div className="text-[15px] font-extrabold tracking-[0.08em]">CARACOL BATTLE ROYALE</div>
             <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-white/60">
               <span>
-                FPS: <span className="text-lime-300">{hud.fps}</span>
+                FPS: <span className="text-lime-300">{hud.fps}</span> <span className="text-white/35">Q{hud.quality}</span>
               </span>
               <span className={hud.climbing ? "font-bold text-amber-300" : ""}>{hud.terrain.toUpperCase()}</span>
               <span>{hud.speed.toFixed(1)} m/s</span>
@@ -90,29 +91,34 @@ export default function App() {
           <DevPanel tick={tick} />
         </div>
 
-        {/* ---- topo direito: objetivo ---- */}
-        <div className="absolute right-4 top-4 z-20 flex w-[258px] flex-col gap-2">
-          <div className="rounded-md border border-white/10 bg-[#080d08]/70 px-3 py-2 backdrop-blur-md">
-            <div className="text-[10px] font-bold tracking-[0.2em] text-amber-300">OBJETIVO</div>
-            <div className="mt-1 text-[12px] leading-snug text-white/85">Acerte o corpo mole para abates rápidos; o casco blindado resiste muito mais.</div>
-            <div className="mt-2 flex items-center justify-between border-t border-white/10 pt-1.5 font-mono text-[10px] text-white/60">
-              <span>ALVOS ELIMINADOS</span>
-              <span className="text-[12px] font-bold text-lime-300">
-                {hud.kills}/{hud.total}
-              </span>
+        {/* ---- topo centro: partida ---- */}
+        <div className="absolute left-1/2 top-4 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5">
+          <div className="flex items-stretch overflow-hidden rounded-md border border-white/10 bg-[#080d08]/75 font-mono backdrop-blur-md">
+            <div className="px-3 py-1 text-center">
+              <div className="text-[8.5px] tracking-[0.2em] text-white/45">VIVOS</div>
+              <div className="text-[18px] font-bold leading-none text-lime-300">{hud.alive}</div>
+            </div>
+            <div className="border-l border-white/10 px-3 py-1 text-center">
+              <div className="text-[8.5px] tracking-[0.2em] text-white/45">ABATES</div>
+              <div className="text-[18px] font-bold leading-none text-white">{hud.kills}</div>
+            </div>
+            <div className="border-l border-white/10 px-3 py-1 text-center">
+              <div className="text-[8.5px] tracking-[0.2em] text-white/45">SAPOS</div>
+              <div className="text-[18px] font-bold leading-none text-emerald-300">{hud.frogsKilled}<span className="text-[10px] font-normal text-white/40">/{hud.frogsAlive + hud.frogsKilled}</span></div>
             </div>
           </div>
-          <div className="rounded-md border border-white/10 bg-[#080d08]/55 px-3 py-1.5 font-mono text-[9.5px] leading-[1.55] text-white/55 backdrop-blur-md">
-            <div>
-              <b className="text-white/80">WASD</b> mover/escalar · <b className="text-white/80">MOUSE</b> câmera
-            </div>
-            <div>
-              <b className="text-white/80">BE</b> atirar · <b className="text-white/80">BD</b> mirar (luneta) · <b className="text-white/80">R</b> recarregar
-            </div>
-            <div>
-              <b className="text-white/80">1-4</b> armas · <b className="text-white/80">Q</b> trocar · <b className="text-white/80">P</b> painel
-            </div>
-            <div className="text-white/40">ESC libera o cursor · Scroll ajusta zoom</div>
+          {hud.zoneTxt && (
+            <div className={`rounded px-2.5 py-0.5 font-mono text-[10px] font-bold tracking-[0.18em] backdrop-blur ${hud.zoneShrinking ? "bg-red-600/70 text-white" : "bg-black/55 text-amber-300"}`}>{hud.zoneTxt}</div>
+          )}
+        </div>
+
+        {/* ---- topo direito: minimapa ---- */}
+        <div className="absolute right-4 top-4 z-20 flex flex-col items-end gap-2">
+          <Minimap tick={tick} />
+          <div className="rounded-md border border-white/10 bg-[#080d08]/55 px-2.5 py-1.5 font-mono text-[9.5px] leading-[1.55] text-white/55 backdrop-blur-md">
+            <div><b className="text-white/80">WASD</b> mover/escalar · <b className="text-white/80">ESPAÇO</b> saltar</div>
+            <div><b className="text-white/80">BE</b> atirar · <b className="text-white/80">BD</b> mirar · <b className="text-white/80">R</b> recarregar</div>
+            <div><b className="text-white/80">1-4</b> armas · <b className="text-white/80">C</b> casco · <b className="text-white/80">SHIFT</b> impulso</div>
           </div>
         </div>
 
@@ -247,7 +253,25 @@ export default function App() {
         </div>
 
         {/* ---- overlays de estado ---- */}
-        {dead && (
+        {hud.zoneOut && hud.phase === "playing" && (
+          <div className="absolute left-1/2 top-[22%] z-30 -translate-x-1/2 animate-pulse rounded border border-red-500/60 bg-red-950/70 px-4 py-1.5 font-mono text-[12px] font-bold tracking-[0.25em] text-red-300">VOCÊ ESTÁ FORA DA ZONA — VÁ PARA O CENTRO</div>
+        )}
+        {hud.phase !== "playing" && (
+          <div className="pointer-events-auto absolute inset-0 z-40 grid place-items-center bg-black/55 backdrop-blur-[3px]">
+            <div className="rounded-xl border border-white/15 bg-[#080d08]/92 px-10 py-7 text-center shadow-2xl">
+              <div className={`text-[11px] tracking-[0.4em] ${hud.phase === "won" ? "text-lime-300" : "text-red-400"}`}>{hud.phase === "won" ? "ÚLTIMO CARACOL DE PÉ" : "VOCÊ FOI ELIMINADO"}</div>
+              <div className="mt-1 text-3xl font-extrabold tracking-wide">{hud.phase === "won" ? "VITÓRIA!" : "DERROTA"}</div>
+              <div className="mt-3 flex justify-center gap-6 font-mono text-[11px] text-white/70">
+                <span>ABATES <b className="text-white">{hud.kills}</b></span>
+                <span>SAPOS <b className="text-emerald-300">{hud.frogsKilled}</b></span>
+                <span>TEMPO <b className="text-white">{Math.floor(hud.matchTime / 60)}:{String(Math.floor(hud.matchTime % 60)).padStart(2, "0")}</b></span>
+              </div>
+              <button onClick={() => api.restartAll?.()} className="mt-5 rounded-md bg-lime-400 px-6 py-2 text-[12px] font-extrabold tracking-[0.2em] text-black transition hover:bg-lime-300">NOVA PARTIDA · ENTER</button>
+            </div>
+          </div>
+        )}
+
+        {dead && hud.phase === "playing" && (
           <div className="absolute left-1/2 top-1/2 z-30 -translate-x-1/2 -translate-y-1/2 text-center">
             <div className="text-[26px] font-extrabold tracking-[0.3em] text-red-400 drop-shadow-lg">CASCO DESTRUÍDO</div>
             <div className="mt-1 font-mono text-[11px] text-white/70">Pressione ENTER para reiniciar o personagem ou use o painel</div>
@@ -256,9 +280,9 @@ export default function App() {
         {!started && !err && (
           <div className="absolute inset-0 z-40 grid place-items-center bg-black/35 backdrop-blur-[2px]">
             <div className="rounded-lg border border-white/15 bg-[#080d08]/88 px-8 py-6 text-center shadow-2xl">
-              <div className="text-[11px] tracking-[0.35em] text-lime-300">LABORATÓRIO DE COMBATE</div>
-              <div className="mt-1 text-2xl font-extrabold tracking-wide">SNAIL COMBAT LAB</div>
-              <div className="mt-3 text-[12px] text-white/75">Clique para jogar e capturar o mouse</div>
+              <div className="text-[11px] tracking-[0.35em] text-lime-300">20 CARACÓIS · 1 SOBREVIVENTE</div>
+              <div className="mt-1 text-2xl font-extrabold tracking-wide">CARACOL BATTLE ROYALE</div>
+              <div className="mt-3 text-[12px] text-white/75">Explore o campo, a mata escura, lamas e poças. Escale árvores, pedras e cercas. Seja o último de pé!</div>
               <div className="mt-1 font-mono text-[10px] text-white/45">WASD escalar/andar · BD luneta · BE atirar · C recolher · 1-4 armas · P painel</div>
             </div>
           </div>

@@ -361,6 +361,12 @@ export const sfx = {
     tone(90, 35, 0.2, 0.5 * power);
   },
 
+  croak(vol = 0.5) {
+    tone(150, 95, 0.13, 0.22 * vol, "sawtooth");
+    tone(175, 105, 0.12, 0.2 * vol, "sawtooth", 0.16);
+    noise(0.2, "bandpass", 420, 260, 0.1 * vol, 4);
+  },
+
   click() {
     tone(1800, 900, 0.03, 0.15, "square");
     noise(0.03, "highpass", 5000, 4000, 0.15);

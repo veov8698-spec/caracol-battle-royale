@@ -17,6 +17,17 @@ float ss_(float a,float b,float x){ float t=clamp((x-a)/(b-a),0.,1.); return t*t
 float waterY(float x){ return -0.05 - 0.0022*x - 0.5*ss_(-23.6,-22.7,x) - 0.62*ss_(13.1,14.1,x) - 0.35*ss_(39.3,40.3,x); }
 `;
 
+/** poças d'água [x, z, raio] — fazenda + brejos dentro da floresta */
+export const PUDDLES: [number, number, number][] = [
+  [12.5, 13.6, 1.3], [20.5, 14.0, 1.0], [1.8, 5.2, 0.8], [-6.5, 16.2, 1.1], [-9.0, -7.2, 0.7], [25.0, 16.5, 0.9], [8.2, 4.6, 0.6],
+  // brejos da mata
+  [-44, 12, 2.4], [-50, 30, 1.9], [-36, 42, 2.6], [-24, 50, 1.7], [-52, -6, 2.0], [-42, -16, 1.5],
+  [8, 52, 2.2], [26, 47, 1.6], [-6, 56, 2.5], [44, 38, 2.2], [52, 20, 1.9], [54, -2, 1.5], [40, 52, 1.8], [-30, 30, 1.2], [38, 28, 1.3],
+];
+export const MUDPATCHES: [number, number, number][] = [
+  [-40, 22, 5.5], [-47, 2, 4.5], [16, 50, 5], [-18, 52, 4.2], [47, 30, 5], [50, 8, 4], [30, 42, 4], [-34, 6, 3.8], [-28, 44, 4.5],
+];
+
 export const HOUSE = { x: 7.5, z: -8.5, rotY: -0.07 };
 export const GARDEN = { x0: 15.5, x1: 29, z0: -5, z1: 10 };
 export const CLEARING = { cx: 6, cz: 8, rx: 46, rz: 40 };
@@ -115,6 +126,7 @@ export function buildNearTerrain(seg = 192) {
   const n = pos.count;
   const splat = new Float32Array(n * 4);
   const tint = new Float32Array(n);
+  const forestW = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
     const y = H(x, z);
@@ -127,7 +139,18 @@ export function buildNearTerrain(seg = 192) {
     const stream = 1 - smoothstep(0.1, 1, Math.min(1, Math.abs(x) / 66));
     let pebble = (1 - smoothstep(hw * 0.7, hw * 1.05 + 0.5, ds)) * (0.4 + stream * 0.6);
     pebble = clamp(pebble + (1 - smoothstep(hw + 0.4, hw + 2.2, ds)) * smoothstep(0.55, 0.8, nz2) * 0.7);
-    const mud = clamp((1 - smoothstep(hw + 0.1, hw + 2.8, ds)) * (0.45 + nz2 * 0.7) + smoothstep(0.7, 0.8, nz1) * (1 - fo) * 0.8, 0, 1) * (1 - pebble * 0.9);
+    let mud = clamp((1 - smoothstep(hw + 0.1, hw + 2.8, ds)) * (0.45 + nz2 * 0.7) + smoothstep(0.7, 0.8, nz1) * (1 - fo) * 0.8, 0, 1) * (1 - pebble * 0.9);
+    // lama ao redor das poças e nos brejos da mata
+    let pm = 0;
+    for (const [px, pz, pr] of PUDDLES) {
+      const dd = Math.hypot(x - px, z - pz);
+      if (dd < pr * 3.2 + 2) pm = Math.max(pm, 1 - smoothstep(pr * 0.8, pr * 2.2 + 1.2, dd));
+    }
+    for (const [px, pz, pr] of MUDPATCHES) {
+      const dd = Math.hypot(x - px, z - pz);
+      if (dd < pr * 1.8) pm = Math.max(pm, (1 - smoothstep(pr * 0.4, pr * 1.2, dd)) * (0.55 + nz2 * 0.6));
+    }
+    mud = clamp(Math.max(mud, pm * 0.95)) * (1 - pebble * 0.9);
     const pd = pathDist(x, z);
     const trail = (1 - smoothstep(0.3, 1.05 + nz2 * 0.6, pd)) * 0.92;
     const houseSurround = (1 - smoothstep(5.5, 7.5, Math.hypot((x - HOUSE.x) / 1.35, z - HOUSE.z - 1))) * 0.55;
@@ -135,6 +158,7 @@ export function buildNearTerrain(seg = 192) {
     let dirt = clamp(trail + houseSurround + gardenSurround + smoothstep(0.58, 0.72, nz1) * 0.55 * (1 - fo) + fo * 0.35 * (0.4 + nz2));
     const slope = 1 - normalAtCheap(x, z);
     dirt = clamp(dirt + smoothstep(0.1, 0.3, slope) * 0.5);
+    dirt = clamp(dirt * (1 - pm * 0.8));
     let grass = Math.max(0.02, 1 - dirt * 0.9 - mud - pebble);
     const sum = grass + dirt + mud + pebble;
     splat[i * 4] = grass / sum;
@@ -142,9 +166,11 @@ export function buildNearTerrain(seg = 192) {
     splat[i * 4 + 2] = mud / sum;
     splat[i * 4 + 3] = pebble / sum;
     tint[i] = fbm(x * 0.05, z * 0.05, 3, 9);
+    forestW[i] = clamp(fo * 1.15 + smoothstep(0.55, 0.9, fo) * 0.2);
   }
   g.setAttribute("aSplat", new THREE.BufferAttribute(splat, 4));
   g.setAttribute("aTint", new THREE.BufferAttribute(tint, 1));
+  g.setAttribute("aForest", new THREE.BufferAttribute(forestW, 1));
   g.computeVertexNormals();
   // normais analíticas mais suaves
   const nor = g.attributes.normal as THREE.BufferAttribute;

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import * as CANNON from "cannon-es";
 import * as TX from "../scene/textures";
 import { SHARED, resetMaterials, pbrMaterial, patchMaterial, terrainMaterial, foliageMaterial } from "../scene/materials";
-import { H, HOUSE, HOUSE_GROUND, streamZ, streamHalfW, waterY, pathDist, buildNearTerrain, buildFarTerrain } from "../scene/terrain";
+import { H, HOUSE, HOUSE_GROUND, streamZ, streamHalfW, waterY, pathDist, buildNearTerrain, buildFarTerrain, PUDDLES, forestness, NEAR_SIZE } from "../scene/terrain";
 import { createSky, bakeEnvironment, bakeEnvironmentFromEquirect, farTerrainMaterial, SUN_DIR as FARM_SUN_DIR, HORIZON } from "../scene/sky";
 import { buildHouse } from "../scene/house";
 import { createForest } from "../scene/forest";
@@ -10,29 +10,24 @@ import { createGrass, createFlowers, createLitter, createRocks } from "../scene/
 import { createFences, createGarden, createProps, createHens, createPuddles, createContactShadows } from "../scene/farm";
 import { createWater, PlanarReflection } from "../scene/water";
 import { AuditAgent } from "../scene/audit";
-import { REGISTRY, resetRegistry, inGarden } from "../scene/layout";
+import { mulberry32 } from "../scene/noise";
+import { REGISTRY, resetRegistry, inGarden, inHouse } from "../scene/layout";
 
 export const SIZE = 140;
-export const ARENA_R = 32;
-export const CLIMB_LIMIT_R = 38;
+const FOREST_FOG = new THREE.Color(0.03, 0.06, 0.045);
+export const ARENA_R = 62;
+export const CLIMB_LIMIT_R = 64;
 export const SUN_DIR = FARM_SUN_DIR.clone();
 
 export type Phys = { world: CANNON.World; mObj: CANNON.Material; mGround: CANNON.Material };
 export type Terrain = { mud: number; sand: number; water: number };
 
-const STAMP_RES = 128;
-const STAMP_SIZE = 96;
-const STAMP_ORIGIN: [number, number] = [-48, -48];
+const HC_RES = 0.7;
+const HC_N = Math.round(NEAR_SIZE / HC_RES);
+const STAMP_RES = 256;
+const STAMP_SIZE = 144;
+const STAMP_ORIGIN: [number, number] = [-72, -72];
 
-const PUDDLE_SPOTS: [number, number, number][] = [
-  [12.5, 13.6, 1.3],
-  [20.5, 14.0, 1.0],
-  [1.8, 5.2, 0.8],
-  [-6.5, 16.2, 1.1],
-  [-9.0, -7.2, 0.7],
-  [25.0, 16.5, 0.9],
-  [8.2, 4.6, 0.6],
-];
 
 type DynProp = {
   mesh: THREE.Mesh;
@@ -45,7 +40,54 @@ export class Env {
   solids: THREE.Object3D[] = [];
   dyn: DynProp[] = [];
   sun!: THREE.DirectionalLight;
-  groundHeight: (x: number, z: number) => number = (x, z) => H(x, z);
+  /** Altura do terreno via grade em cache (bilinear) — muito mais rápida que H() */
+  groundHeight = (x: number, z: number): number => {
+    const half = NEAR_SIZE / 2;
+    if (x <= -half + 0.01 || x >= half - 0.01 || z <= -half + 0.01 || z >= half - 0.01) return H(x, z);
+    const u = (x + half) / HC_RES, v = (z + half) / HC_RES;
+    const i = Math.floor(u), j = Math.floor(v);
+    const fu = u - i, fv = v - j;
+    const g = this.hcache, n = HC_N + 1;
+    const a = g[j * n + i], b = g[j * n + i + 1], c = g[(j + 1) * n + i], d = g[(j + 1) * n + i + 1];
+    return (a * (1 - fu) + b * fu) * (1 - fv) + (c * (1 - fu) + d * fu) * fv;
+  };
+  private hcache = new Float32Array((HC_N + 1) * (HC_N + 1));
+  /** objetos sólidos SEM o terreno (o chão é testado analiticamente) */
+  props: THREE.Object3D[] = [];
+  groundMesh!: THREE.Mesh;
+  private hemi!: THREE.HemisphereLight;
+  private fireflies!: THREE.Points;
+  private fo = 0;
+  /** 0 = campo aberto, 1 = mata fechada (suavizado) */
+  get forestAmt() { return this.fo; }
+
+  /** Raio contra o relevo (marcha + bisseção) — substitui 74 mil testes de triângulo por ~100 amostras */
+  rayGround(o: THREE.Vector3, d: THREE.Vector3, max: number): { point: THREE.Vector3; normal: THREE.Vector3; dist: number } | null {
+    const gh = this.groundHeight;
+    let t0 = 0;
+    const f00 = o.y - gh(o.x, o.z);
+    if (f00 < -0.12) return null;
+    let t = 0;
+    while (t < max) {
+      const t1 = Math.min(max, t + 0.1 + t * 0.03);
+      const f1 = o.y + d.y * t1 - gh(o.x + d.x * t1, o.z + d.z * t1);
+      if (f1 <= 0) {
+        let a = t0, b = t1;
+        for (let k = 0; k < 7; k++) {
+          const m = (a + b) * 0.5;
+          if (o.y + d.y * m - gh(o.x + d.x * m, o.z + d.z * m) > 0) a = m;
+          else b = m;
+        }
+        const px = o.x + d.x * b, pz = o.z + d.z * b;
+        const e = 0.35;
+        const normal = new THREE.Vector3(gh(px - e, pz) - gh(px + e, pz), 2 * e, gh(px, pz - e) - gh(px, pz + e)).normalize();
+        return { point: new THREE.Vector3(px, gh(px, pz), pz), normal, dist: b };
+      }
+      t0 = t1;
+      t = t1;
+    }
+    return null;
+  }
 
   private stampData = new Uint8Array(STAMP_RES * STAMP_RES * 4);
   private stampTex: THREE.DataTexture;
@@ -53,7 +95,7 @@ export class Env {
   private sky!: ReturnType<typeof createSky>;
   private envTex: THREE.Texture | null = null;
   private hens!: ReturnType<typeof createHens>;
-  private puddleBoxes: [number, number, number][] = PUDDLE_SPOTS;
+  private puddleBoxes: [number, number, number][] = PUDDLES;
   private skyRenderer: THREE.WebGLRenderer | null = null;
 
   constructor(private scene: THREE.Scene, public phys: Phys) {
@@ -165,7 +207,9 @@ export class Env {
     patchMaterial(rockMat, { triplanar: { tex: rockT.map, metersPerTile: 2.2, bump: 0.8 }, weather: { mossH: 0.5, mossUp: 0.75, damp: 0.5, stain: 0, instanceBase: true, wet: true, mossAmount: 0.0 } });
 
     const soilMat = pbrMaterial("terra-arada", "terra", tilledT, 1.6, { normalScale: 1.4, vertexColors: true, viewDist: 2.5 });
-    const terrMat = terrainMaterial({ grass: grassT, dirt: dirtT, mud: mudT, pebble: pebbleT, rock: rockT }, this.stampTex, STAMP_ORIGIN, STAMP_SIZE);
+    const forestT = TX.forestFloorTexture();
+    const mossT = TX.mossTexture();
+    const terrMat = terrainMaterial({ grass: grassT, dirt: dirtT, mud: mudT, pebble: pebbleT, rock: rockT, forest: forestT }, this.stampTex, STAMP_ORIGIN, STAMP_SIZE);
 
     // ---- céu e iluminação (céu equiretangular real com nuvens volumosas) ----
     this.sky = createSky((tex) => {
@@ -179,20 +223,21 @@ export class Env {
     scene.add(this.sky.mesh);
 
     const hemi = new THREE.HemisphereLight(0xa8c8e8, 0x3b4826, 0.52);
+    this.hemi = hemi;
     scene.add(hemi);
 
     this.sun = new THREE.DirectionalLight(0xffdcae, 3.8);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
-    sc.left = -36;
-    sc.right = 36;
-    sc.top = 36;
-    sc.bottom = -36;
+    sc.left = -22;
+    sc.right = 22;
+    sc.top = 22;
+    sc.bottom = -22;
     sc.near = 1;
-    sc.far = 260;
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.04;
+    sc.far = 220;
+    this.sun.shadow.bias = -0.00025;
+    this.sun.shadow.normalBias = 0.025;
     this.sun.position.copy(SUN_DIR).multiplyScalar(120);
     this.sun.target.position.set(0, 0, 0);
     scene.add(this.sun, this.sun.target);
@@ -208,6 +253,8 @@ export class Env {
     farT.name = "montanhas";
     scene.add(nearT, farT);
     this.solids.push(nearT);
+    this.groundMesh = nearT;
+    for (let j = 0; j <= HC_N; j++) for (let i = 0; i <= HC_N; i++) this.hcache[j * (HC_N + 1) + i] = H(-NEAR_SIZE / 2 + i * HC_RES, -NEAR_SIZE / 2 + j * HC_RES);
 
     // ---- casa rural ----
     const house = buildHouse({ stone: stoneMat, brick: brickMat, mortar: mortarMat, tile: tileMat, woodX, woodY, woodZ, woodDark, iron, glass, interior, leaf: foliage.shrub, stoneBase: stoneBaseMat });
@@ -236,7 +283,7 @@ export class Env {
     });
 
     // ---- vegetação e pedras ----
-    const grass = createGrass(8500);
+    const grass = createGrass(11500);
     grass.meshes.forEach((m) => scene.add(m));
     const flowers = createFlowers(900);
     flowers.meshes.forEach((m) => scene.add(m));
@@ -319,11 +366,14 @@ export class Env {
     this.buildTerrainHeightfield();
     this.buildStaticColliders();
     this.buildDynamicCover(wood0, rockT);
+    this.buildForestProps(barkOak, rockT, mossT);
+    this.buildFireflies();
+    this.props = this.solids.filter((o) => o !== nearT);
   }
 
   private buildTerrainHeightfield() {
-    const hfSpan = 92;
-    const hfSeg = 92;
+    const hfSpan = 136;
+    const hfSeg = 136;
     const elementSize = hfSpan / hfSeg; // 1.0 m
     const matrix: number[][] = [];
     const ox = -hfSpan / 2;
@@ -361,7 +411,7 @@ export class Env {
     // 2. Árvores e grandes rochas dentro da arena estendida
     for (const r of REGISTRY) {
       if (r.scale.x < 0.001) continue;
-      if (Math.hypot(r.x, r.z) > 46) continue;
+      if (Math.hypot(r.x, r.z) > 68) continue;
       if (r.type === "tree") {
         const tr = Math.max(0.18, r.r);
         const h = 7.0;
@@ -464,6 +514,158 @@ export class Env {
     }
   }
 
+  /** obstáculos escaláveis da mata: troncos caídos, tocos e pedras cobertas de musgo */
+  blockers: { x: number; z: number; r: number }[] = [];
+  private buildForestProps(barkSet: TX.PBRSet, rockSet: TX.PBRSet, mossSet: TX.PBRSet) {
+    const { world, mObj } = this.phys;
+    const rng = mulberry32(777);
+    const mk = (set: TX.PBRSet, rough: number, tint = 0xffffff) => new THREE.MeshStandardMaterial({ map: set.map, normalMap: set.normalMap, roughnessMap: set.roughnessMap, roughness: rough, color: tint });
+    const logMat = mk(barkSet, 0.92, 0xb8a894);
+    const rockMat = mk(rockSet, 0.85, 0xc9d2c2);
+    const mossRock = mk(mossSet, 0.95, 0xd6e6c4);
+    const treeNear = (x: number, z: number, r: number) => REGISTRY.some((t) => t.scale.x > 0.001 && (t.type === "tree" || t.type === "rock") && (t.x - x) ** 2 + (t.z - z) ** 2 < (t.r + r) ** 2);
+    const free = (x: number, z: number, r: number) => {
+      if (Math.hypot(x, z) > 60 || inHouse(x, z, 2) || inGarden(x, z, 2)) return false;
+      if (pathDist(x, z) < 1.4) return false;
+      const t = this.terrain(x, z);
+      if (t.water > 0.12 || Math.abs(z - streamZ(x)) < streamHalfW(x) + 2.2) return false;
+      if (treeNear(x, z, r)) return false;
+      return !this.blockers.some((b) => (b.x - x) ** 2 + (b.z - z) ** 2 < (b.r + r) ** 2);
+    };
+    const place = (want: number, inForest: number, fn: (x: number, z: number, i: number) => void) => {
+      let n = 0;
+      for (let tries = 0; tries < want * 60 && n < want; tries++) {
+        const x = (rng() * 2 - 1) * 60, z = (rng() * 2 - 1) * 60;
+        const f = forestness(x, z);
+        if (inForest > 0 ? f < 0.28 : f > 0.55) continue;
+        if (!free(x, z, 1.4)) continue;
+        fn(x, z, n++);
+      }
+    };
+    const finish = (mesh: THREE.Mesh, kind: string) => {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData.kind = kind;
+      mesh.layers.enable(1);
+      this.scene.add(mesh);
+      this.solids.push(mesh);
+    };
+    // ---- troncos caídos ----
+    const logGeos = [0, 1, 2].map((v) => {
+      const len = 2.8 + v * 1.1, r = 0.26 + v * 0.07;
+      const g = new THREE.CylinderGeometry(r * 0.88, r, len, 12, 1);
+      const uv = g.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2, uv.getY(i) * len * 0.8);
+      g.rotateZ(Math.PI / 2);
+      return { g, len, r };
+    });
+    place(26, 1, (x, z, i) => {
+      const L = logGeos[i % 3];
+      const yaw = rng() * Math.PI;
+      const gy = H(x, z);
+      const y = gy + L.r * 0.8;
+      const mesh = new THREE.Mesh(L.g, logMat);
+      mesh.position.set(x, y, z);
+      mesh.rotation.y = yaw;
+      finish(mesh, "wood");
+      const b = new CANNON.Body({ mass: 0, material: mObj });
+      b.addShape(new CANNON.Cylinder(L.r * 0.9, L.r * 0.95, L.len, 10), new CANNON.Vec3(), new CANNON.Quaternion().setFromEuler(0, 0, Math.PI / 2));
+      b.position.set(x, y, z);
+      b.quaternion.setFromEuler(0, yaw, 0);
+      world.addBody(b);
+      this.blockers.push({ x, z, r: L.len * 0.5 });
+    });
+    // ---- tocos ----
+    place(22, 1, (x, z, i) => {
+      const r = 0.34 + rng() * 0.28, h = 0.45 + rng() * 0.55;
+      const g = new THREE.CylinderGeometry(r * 0.85, r * 1.12, h, 10);
+      const uv = g.attributes.uv as THREE.BufferAttribute;
+      for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * 2, uv.getY(k) * h);
+      const mesh = new THREE.Mesh(g, i % 3 === 0 ? mossRock : logMat);
+      const y = H(x, z) + h * 0.5 - 0.08;
+      mesh.position.set(x, y, z);
+      finish(mesh, "wood");
+      const b = new CANNON.Body({ mass: 0, material: mObj });
+      b.addShape(new CANNON.Cylinder(r * 0.85, r * 1.1, h, 10));
+      b.position.set(x, y, z);
+      world.addBody(b);
+      this.blockers.push({ x, z, r: r + 0.3 });
+    });
+    // ---- pedras e rochas cobertas de musgo (escaláveis) ----
+    const boulderGeo = new THREE.IcosahedronGeometry(1, 2);
+    const bp = boulderGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < bp.count; i++) {
+      const x = bp.getX(i), y = bp.getY(i), z = bp.getZ(i);
+      const n = 1 + 0.16 * Math.sin(x * 3.1 + z * 2.3) + 0.1 * Math.sin(y * 4.7 + x * 1.9) + 0.06 * Math.sin(z * 7.3);
+      bp.setXYZ(i, x * n, y * n * 0.78, z * n);
+    }
+    boulderGeo.computeVertexNormals();
+    const bUv = boulderGeo.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < bUv.count; i++) bUv.setXY(i, bUv.getX(i) * 2.2, bUv.getY(i) * 1.6);
+    const placeBoulder = (x: number, z: number, i: number) => {
+      const r = 0.55 + rng() * rng() * 1.5;
+      const mesh = new THREE.Mesh(boulderGeo, i % 2 === 0 ? mossRock : rockMat);
+      mesh.scale.set(r * (0.9 + rng() * 0.4), r * (0.8 + rng() * 0.5), r * (0.9 + rng() * 0.4));
+      mesh.rotation.y = rng() * 6.28;
+      const y = H(x, z) + mesh.scale.y * 0.42;
+      mesh.position.set(x, y, z);
+      finish(mesh, "rock");
+      const b = new CANNON.Body({ mass: 0, material: mObj });
+      b.addShape(new CANNON.Sphere(r * 0.82));
+      b.position.set(x, H(x, z) + r * 0.36, z);
+      world.addBody(b);
+      this.blockers.push({ x, z, r: r * 1.1 });
+    };
+    place(26, 1, placeBoulder);
+    place(10, 0, placeBoulder);
+  }
+
+  private buildFireflies() {
+    const rng = mulberry32(4242);
+    const pts: number[] = [], ph: number[] = [];
+    for (let tries = 0; tries < 4000 && pts.length < 3 * 220; tries++) {
+      const x = (rng() * 2 - 1) * 66, z = (rng() * 2 - 1) * 66;
+      if (forestness(x, z) < 0.35) continue;
+      pts.push(x, H(x, z) + 0.35 + rng() * 2.4, z);
+      ph.push(rng() * 6.28);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    g.setAttribute("aPh", new THREE.Float32BufferAttribute(ph, 1));
+    const m = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: { uTime: { value: 0 }, uDark: { value: 0 } },
+      vertexShader: `uniform float uTime; attribute float aPh; varying float vA;
+        void main(){ vec3 p = position; p.x += sin(uTime*0.6+aPh*3.0)*0.6; p.y += sin(uTime*0.9+aPh)*0.35; p.z += cos(uTime*0.5+aPh*2.0)*0.6;
+          vec4 mv = modelViewMatrix*vec4(p,1.0); gl_Position = projectionMatrix*mv;
+          vA = 0.5+0.5*sin(uTime*2.2+aPh*5.0); gl_PointSize = clamp(55.0/max(0.5,-mv.z), 2.0, 9.0); }`,
+      fragmentShader: `uniform float uDark; varying float vA;
+        void main(){ float d = length(gl_PointCoord-0.5)*2.0; float a = smoothstep(1.0,0.0,d); a*=a; gl_FragColor = vec4(vec3(0.75,1.0,0.35)*a*vA*uDark*1.6, 1.0); }`,
+    });
+    this.fireflies = new THREE.Points(g, m);
+    this.fireflies.frustumCulled = false;
+    this.fireflies.name = "vaga-lumes";
+    this.scene.add(this.fireflies);
+  }
+
+  /** luz e névoa adaptativas: dentro da mata fica escuro, úmido e enevoado */
+  atmosphere(dt: number, x: number, z: number, t: number) {
+    const target = forestness(x, z);
+    this.fo += (target - this.fo) * (1 - Math.exp(-1.6 * dt));
+    const d = this.fo;
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.density = 0.0025 + d * 0.0125;
+    fog.color.copy(HORIZON).lerp(FOREST_FOG, d * 0.88);
+    this.sun.intensity = 3.8 * (1 - 0.66 * d);
+    this.hemi.intensity = 0.52 * (1 - 0.5 * d);
+    this.scene.environmentIntensity = 0.95 * (1 - 0.6 * d);
+    const fm = this.fireflies.material as THREE.ShaderMaterial;
+    fm.uniforms.uTime.value = t;
+    fm.uniforms.uDark.value = THREE.MathUtils.smoothstep(d, 0.25, 0.9);
+  }
+
   setEnv(renderer: THREE.WebGLRenderer) {
     this.skyRenderer = renderer;
     if (this.envTex) this.envTex.dispose();
@@ -528,7 +730,7 @@ export class Env {
     }
     if (movers.length > 0) {
       const m = movers[0];
-      const snap = 2.0;
+      const snap = 1.0;
       const sx = Math.round(m.x / snap) * snap;
       const sz = Math.round(m.z / snap) * snap;
       this.sun.target.position.set(sx, H(sx, sz), sz);

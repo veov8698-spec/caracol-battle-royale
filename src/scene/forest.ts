@@ -123,9 +123,9 @@ export function createForest(mats: ForestMats) {
     const trunk = new THREE.InstancedMesh(tg.trunk, mats.bark[barkOf(k as TreeKind)], n);
     const fol = new THREE.InstancedMesh(tg.foliage, mats.foliage[k as TreeKind], n);
     for (const m of [trunk, fol]) {
-      m.castShadow = true;
-      m.receiveShadow = true;
-      m.frustumCulled = false;
+      m.castShadow = +lod === 0;
+      m.receiveShadow = +lod === 0;
+      m.frustumCulled = true;
       m.count = 0;
     }
     trunk.name = `tronco-${k}-${vi}-L${lod}`;
@@ -171,6 +171,8 @@ export function createForest(mats: ForestMats) {
     [s.mesh, s.fol].forEach((m) => {
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      m.computeBoundingSphere();
+      if (m.boundingSphere) m.boundingSphere.radius += 12;
     });
   });
 
@@ -211,7 +213,9 @@ export function createForest(mats: ForestMats) {
       m.receiveShadow = true;
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
-      m.frustumCulled = false;
+      m.computeBoundingSphere();
+      if (m.boundingSphere) m.boundingSphere.radius += 3;
+      m.frustumCulled = true;
       m.name = "arbusto";
       meshes.push(m);
     }
@@ -243,8 +247,10 @@ export function createForest(mats: ForestMats) {
     });
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.computeBoundingSphere();
+    if (im.boundingSphere) im.boundingSphere.radius += 2;
     im.receiveShadow = true;
-    im.frustumCulled = false;
+    im.frustumCulled = true;
     im.name = "samambaia";
     meshes.push(im);
   });
@@ -271,22 +277,27 @@ export function createForest(mats: ForestMats) {
       farItems.push({ x, z, h, v: broad ? 2 : rng() < 0.5 ? 0 : 1, w: broad ? h * 0.9 : h * rr(rng, 0.4, 0.55) });
     }
   farGeos.forEach((g, vi) => {
-    const items = farItems.filter((i) => i.v === vi);
-    const im = new THREE.InstancedMesh(g, mats.far, Math.max(1, items.length));
-    im.count = items.length;
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion();
-    items.forEach((it, i) => {
-      q.setFromEuler(new THREE.Euler(0, rng() * 6.28, 0));
-      m.compose(new THREE.Vector3(it.x, H(it.x, it.z) - 0.3, it.z), q, new THREE.Vector3(it.w, it.h, it.w));
-      im.setMatrixAt(i, m);
-      const k = rr(rng, 0.75, 1.3);
-      im.setColorAt(i, new THREE.Color().setRGB(k * rr(rng, 0.9, 1.1), k * rr(rng, 0.95, 1.1), k * rr(rng, 0.85, 1.1)));
-    });
-    im.instanceMatrix.needsUpdate = true;
-    if (im.instanceColor) im.instanceColor.needsUpdate = true;
-    im.frustumCulled = false;
-    im.name = "floresta-distante";
-    meshes.push(im);
+    const allItems = farItems.filter((i) => i.v === vi);
+    for (let qIdx = 0; qIdx < 4; qIdx++) {
+      const items = allItems.filter((it) => ((it.x >= 0 ? 1 : 0) + (it.z >= 0 ? 2 : 0)) === qIdx);
+      if (!items.length) continue;
+      const im = new THREE.InstancedMesh(g, mats.far, items.length);
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion();
+      items.forEach((it, i) => {
+        q.setFromEuler(new THREE.Euler(0, rng() * 6.28, 0));
+        m.compose(new THREE.Vector3(it.x, H(it.x, it.z) - 0.3, it.z), q, new THREE.Vector3(it.w, it.h, it.w));
+        im.setMatrixAt(i, m);
+        const k = rr(rng, 0.75, 1.3);
+        im.setColorAt(i, new THREE.Color().setRGB(k * rr(rng, 0.9, 1.1), k * rr(rng, 0.95, 1.1), k * rr(rng, 0.85, 1.1)));
+      });
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
+      if (im.boundingSphere) im.boundingSphere.radius += 24;
+      im.frustumCulled = true;
+      im.name = "floresta-distante";
+      meshes.push(im);
+    }
   });
 
   void MATERIAL_REGISTRY;

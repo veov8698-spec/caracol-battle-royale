@@ -154,20 +154,20 @@ export class Post {
   bloom: UnrealBloomPass;
   gtao: GTAOPass | null = null;
   constructor(public renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, w: number, h: number) {
-    // Otimizado: MSAA 2x reduz peso de memória/preenchimento sem perder nitidez
-    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 2 });
+    // Otimizado: HalfFloat sem resolve MSAA pesado + Bloom em meia resolução (75% menos pixels no blur)
+    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 0 });
     this.composer = new EffectComposer(renderer, rt);
     this.composer.addPass(new RenderPass(scene, camera));
     try {
-      this.gtao = new GTAOPass(scene, camera, w, h);
+      this.gtao = new GTAOPass(scene, camera, Math.max(1, w >> 1), Math.max(1, h >> 1));
       this.gtao.output = GTAOPass.OUTPUT.Default;
-      this.gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.2, thickness: 1.2, scale: 1.1, samples: 12, distanceFallOff: 1, screenSpaceRadius: false });
+      this.gtao.updateGtaoMaterial({ radius: 0.45, distanceExponent: 1.2, thickness: 1.0, scale: 1.1, samples: 10, distanceFallOff: 1, screenSpaceRadius: false });
       this.gtao.enabled = false;
       this.composer.addPass(this.gtao);
     } catch {
       this.gtao = null;
     }
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.28, 0.52, 0.9);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(Math.max(1, w >> 1), Math.max(1, h >> 1)), 0.22, 0.45, 0.92);
     this.composer.addPass(this.bloom);
     this.speed = new ShaderPass(SpeedShader);
     this.composer.addPass(this.speed);
@@ -175,6 +175,7 @@ export class Post {
   }
   setSize(w: number, h: number) {
     this.composer.setSize(w, h);
+    this.bloom.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
     this.speed.uniforms.uAspect.value = w / h;
   }
   render(dt: number) {

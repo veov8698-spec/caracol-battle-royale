@@ -7,6 +7,9 @@ import { Post } from "./post";
 import { api, hud, KillCalloutId, KillEvent, settings, WEAPON_NAMES } from "./store";
 import { initAudio, sfx } from "./audio";
 import { WeaponType, SPECS } from "./weapons";
+import { Frogs, Frog } from "./frogs";
+import { REGISTRY, inHouse, inGarden } from "../scene/layout";
+import { streamZ, streamHalfW, forestness } from "../scene/terrain";
 
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 const angDiff = (a: number, b: number) => {
@@ -62,12 +65,15 @@ type SnailBar = {
   s: Snail;
   lagPct: number;
   hitFlash: number;
+  hidden?: boolean;
+  color?: string;
+  text?: string;
 };
 
 export class Game {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(62, 1, 0.06, 2600);
+  camera = new THREE.PerspectiveCamera(62, 1, 0.03, 950);
   world = new CANNON.World();
   env!: Env;
   fx!: FX;
@@ -83,9 +89,9 @@ export class Game {
   yaw = 0;
   pitch = 0.14;
   focus = new THREE.Vector3();
-  // Câmera próxima envolvente para caracol de 90 cm!
-  camDist = 1.45;
-  shoulder = 0.34;
+  // Câmera próxima envolvente para caracol de ~35 cm (abaixo da grama!)
+  camDist = 0.70;
+  shoulder = 0.145;
   camRoll = 0;
   camSwayVelX = 0;
   camSwayVelY = 0;
@@ -124,6 +130,16 @@ export class Game {
   killIdSeq = 0;
 
   cssHost: HTMLElement;
+  frogs!: Frogs;
+  zone!: THREE.Mesh;
+  matchTime = 0;
+  zoneTick = 0;
+  hudSnailsT = 0;
+  qualityLevel = 3;
+  perfAcc = 0;
+  perfN = 0;
+  perfGood = 0;
+  private _im = new THREE.Matrix4();
 
   constructor(public container: HTMLElement, public overlay: HTMLElement, cssHost?: HTMLElement) {
     this.cssHost = cssHost ?? overlay;
@@ -133,9 +149,9 @@ export class Game {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.08;
     container.appendChild(this.renderer.domElement);
     this.renderer.domElement.style.cursor = "none";
     this.camera.aspect = w / h;
@@ -145,6 +161,7 @@ export class Game {
     const world = this.world;
     world.gravity.set(0, -9.82, 0);
     world.allowSleep = true;
+    world.broadphase = new CANNON.SAPBroadphase(world);
     (world.solver as any).iterations = 14;
     (world.solver as any).tolerance = 0.0005;
     world.defaultContactMaterial.contactEquationStiffness = 1e7;
@@ -166,6 +183,7 @@ export class Game {
 
     this.env = new Env(this.scene, { world, mObj, mGround });
     this.env.setEnv(this.renderer);
+    this.buildZone();
     this.fx = new FX(this.scene);
     this.fx.groundH = this.env.groundHeight;
     this.fx.onCasingLand = () => sfx.casing();
@@ -208,24 +226,30 @@ export class Game {
       hurtFlash: (a) => (self.hurtAmt = Math.max(self.hurtAmt, a)),
     };
 
-    // ---- caracóis na fazenda rural (spawns livres ao longo do pátio, pedras e horta) ----
-    const defs: { m: number; pos: [number, number]; w: WeaponType; name: string; tint: number[] }[] = [
-      { m: 0, pos: [-1.5, 13.5], w: "assault", name: "SOLDADO-01", tint: [1, 1, 1] },
-      { m: 1, pos: [-5.5, 6.2], w: "shotgun", name: "ALVO-01", tint: [1, 0.93, 0.85] },
-      { m: 0, pos: [4.5, 2.5], w: "mg", name: "ALVO-02", tint: [0.92, 1, 0.9] },
-      { m: 1, pos: [13.8, 10.8], w: "sniper", name: "ALVO-03", tint: [1, 0.9, 0.95] },
-      { m: 0, pos: [-10.2, 14.2], w: "assault", name: "ALVO-04", tint: [0.95, 0.95, 1.05] },
-      { m: 1, pos: [-3.2, -11.5], w: "mg", name: "ALVO-05", tint: [1.05, 0.97, 0.9] },
-    ];
-    defs.forEach((d, i) => {
-      const s = new Snail(i, d.m, d.name, new THREE.Color(...(d.tint as [number, number, number])), this.ctx, new THREE.Vector3(d.pos[0], 0, d.pos[1]), d.w);
+    // ---- 20 caracóis de ~35 cm espalhados pelo mapa (campo, horta, riacho e mata) ----
+    this.frogs = new Frogs(this.scene, this.env, 16);
+    const WEAPONS: WeaponType[] = ["assault", "shotgun", "mg", "sniper"];
+    const spawns = this.pickSpawns(20);
+    spawns.forEach((pos, i) => {
+      const hue = (i * 0.137) % 1;
+      const tint = i === 0 ? new THREE.Color(1, 1, 1) : new THREE.Color().setHSL(hue, 0.18, 0.62).multiplyScalar(1.5);
+      const s = new Snail(i, i % 2, i === 0 ? "VOCÊ" : `RIVAL-${String(i).padStart(2, "0")}`, tint, this.ctx, new THREE.Vector3(pos[0], 0, pos[1]), i === 0 ? "assault" : WEAPONS[(i + (i >> 2)) % 4]);
       this.snails.push(s);
     });
+    this.ctx.hitFrog = (f: Frog, point: THREE.Vector3) => {
+      if (this.frogs.hit_(f)) {
+        this.fx.dirt(point, "mud", 2.2, 14);
+        hud.frogsKilled = this.frogs.killed;
+        hud.message = "SAPO ABATIDO";
+        if (this.msgTimer) clearTimeout(this.msgTimer);
+        this.msgTimer = setTimeout(() => (hud.message = ""), 900);
+      }
+    };
     this.player = this.snails[0];
     this.player.controlled = true;
     this.ctx.player = this.player;
     this.yaw = this.player.yaw - Math.PI;
-    this.focus.set(this.player.body.position.x, this.player.body.position.y + 0.45, this.player.body.position.z);
+    this.focus.set(this.player.body.position.x, this.player.body.position.y + 0.18, this.player.body.position.z);
     this.rebuildRayList();
     this.buildBars();
 
@@ -235,6 +259,7 @@ export class Game {
 
     (window as any).__game = this;
     (window as any).__settings = settings;
+    (window as any).__hud = hud;
     this.bindEvents();
     this.bindApi();
     this.updateHudSnails();
@@ -242,10 +267,252 @@ export class Game {
     this.raf = requestAnimationFrame(this.loop);
   }
 
+  // ---------- distribuição inicial dos caracóis ----------
+  pickSpawns(n: number): [number, number][] {
+    const out: [number, number][] = [[-1.5, 13.5]];
+    let seed = 20240;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const valid = (x: number, z: number) => {
+      if (Math.hypot(x, z) > 58) return false;
+      if (inHouse(x, z, 1.5) || inGarden(x, z, 0.6)) return false;
+      const tr = this.env.terrain(x, z);
+      if (tr.water > 0.12 || Math.abs(z - streamZ(x)) < streamHalfW(x) + 1.6) return false;
+      const e = 0.8, gh = this.env.groundHeight;
+      if (Math.hypot(gh(x + e, z) - gh(x - e, z), gh(x, z + e) - gh(x, z - e)) > 0.9) return false;
+      for (const t of REGISTRY) {
+        if (t.scale.x < 0.001 || (t.type !== "tree" && t.type !== "rock")) continue;
+        if ((t.x - x) ** 2 + (t.z - z) ** 2 < (t.r + 1.4) ** 2) return false;
+      }
+      for (const b of this.env.blockers) if ((b.x - x) ** 2 + (b.z - z) ** 2 < (b.r + 1.4) ** 2) return false;
+      for (const o of out) if ((o[0] - x) ** 2 + (o[1] - z) ** 2 < 10 * 10) return false;
+      return true;
+    };
+    // 1/3 dos caracóis nascem dentro da mata escura, o resto espalhado pelo campo
+    let forestWanted = 7;
+    for (let i = 1; i < n; i++) {
+      const ang0 = (i / (n - 1)) * Math.PI * 2 + rnd() * 0.3;
+      let placed = false;
+      for (let k = 0; k < 160 && !placed; k++) {
+        const ang = ang0 + (rnd() - 0.5) * (0.3 + k * 0.02);
+        const wantForest = forestWanted > 0 && i % 3 === 0;
+        const r = wantForest ? 36 + rnd() * 22 : 8 + rnd() * 34;
+        const x = 2 + Math.cos(ang) * r, z = 6 + Math.sin(ang) * r;
+        if (wantForest && forestness(x, z) < 0.4) continue;
+        if (valid(x, z)) {
+          out.push([x, z]);
+          if (wantForest) forestWanted--;
+          placed = true;
+        }
+      }
+      if (!placed) {
+        for (let k = 0; k < 400 && !placed; k++) {
+          const x = (rnd() * 2 - 1) * 56, z = (rnd() * 2 - 1) * 56;
+          if (valid(x, z)) {
+            out.push([x, z]);
+            placed = true;
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  // ---------- zona de tempestade (battle royale) ----------
+  static ZONE = { cx: 2, cz: 6, r0: 64, steps: [{ hold: 50, to: 44, shrink: 45, dmg: 2 }, { hold: 35, to: 28, shrink: 40, dmg: 4 }, { hold: 30, to: 16, shrink: 35, dmg: 7 }, { hold: 25, to: 7, shrink: 30, dmg: 11 }] };
+
+  zoneState(t: number) {
+    const Z = Game.ZONE;
+    let r = Z.r0, time = t;
+    for (let i = 0; i < Z.steps.length; i++) {
+      const st = Z.steps[i];
+      if (time < st.hold) return { r, shrinking: false, idx: i, left: st.hold - time, dmg: Z.steps[Math.max(0, i - 1)].dmg * (i === 0 ? 0.5 : 1) };
+      time -= st.hold;
+      if (time < st.shrink) {
+        const k = time / st.shrink;
+        return { r: r + (st.to - r) * k, shrinking: true, idx: i, left: st.shrink - time, dmg: st.dmg };
+      }
+      time -= st.shrink;
+      r = st.to;
+    }
+    return { r, shrinking: false, idx: Z.steps.length, left: 0, dmg: Z.steps[Z.steps.length - 1].dmg + 3 };
+  }
+
+  buildZone() {
+    const g = new THREE.CylinderGeometry(1, 1, 70, 96, 1, true);
+    const m = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
+      fragmentShader: `uniform float uTime; varying vec2 vUv;
+        void main(){ float h = 1.0 - vUv.y; float bands = 0.65 + 0.35*sin(vUv.x*180.0 + uTime*1.5 + vUv.y*6.0);
+          float a = (0.10 + 0.5*pow(1.0 - vUv.y, 3.0)) * bands; gl_FragColor = vec4(vec3(1.0,0.22,0.12)*a, 1.0); }`,
+    });
+    this.zone = new THREE.Mesh(g, m);
+    this.zone.position.set(Game.ZONE.cx, 15, Game.ZONE.cz);
+    this.zone.frustumCulled = false;
+    this.zone.renderOrder = 5;
+    this.scene.add(this.zone);
+  }
+
+  updateZone(dt: number) {
+    const st = this.zoneState(this.matchTime);
+    this.zone.scale.set(st.r, 1, st.r);
+    (this.zone.material as THREE.ShaderMaterial).uniforms.uTime.value = this.time;
+    this.zone.visible = st.r < 63;
+    hud.zoneR = st.r;
+    hud.zoneShrinking = st.shrinking;
+    const sec = Math.ceil(st.left);
+    hud.zoneTxt = st.idx >= Game.ZONE.steps.length && !st.shrinking ? "ZONA FINAL" : `${st.shrinking ? "ZONA FECHANDO" : "PRÓXIMA ZONA"} ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+    this.zoneTick -= dt;
+    if (this.zoneTick > 0) return;
+    this.zoneTick = 1;
+    const Z = Game.ZONE;
+    for (const s of this.snails) {
+      if (!s.alive) continue;
+      const out = Math.hypot(s.body.position.x - Z.cx, s.body.position.z - Z.cz) > st.r;
+      if (s === this.player) hud.zoneOut = out;
+      if (!out || st.idx === 0 && !st.shrinking && st.r > 60) continue;
+      (s as any).zoneHitAt = this.time;
+      s.damage(this.ctx, st.dmg, new THREE.Vector3(s.body.position.x, s.body.position.y + 0.3, s.body.position.z), new THREE.Vector3(0, 1, 0), "body", 0.1);
+      if (s === this.player) this.hurtAmt = Math.max(this.hurtAmt, 0.5);
+    }
+  }
+
+  // ---------- IA de batalha: cada caracol caça o inimigo mais próximo ----------
+  battleAI(s: Snail, dt: number) {
+    if (s.mode !== "walk" || !s.alive) return;
+    s.aiThink -= dt;
+    const Z = Game.ZONE;
+    const st = this.zoneState(this.matchTime);
+    const sx = s.body.position.x, sz = s.body.position.z;
+    if (s.aiThink <= 0) {
+      s.aiThink = 0.3 + Math.random() * 0.25;
+      let best: Snail | null = null, bd = 1e9;
+      for (const o of this.snails) {
+        if (o === s || !o.alive) continue;
+        const d = Math.hypot(o.body.position.x - sx, o.body.position.z - sz);
+        if (d < bd && d < 46) {
+          bd = d;
+          best = o;
+        }
+      }
+      s.aiTarget = best;
+      const zd = Math.hypot(sx - Z.cx, sz - Z.cz);
+      const range = s.wtype === "sniper" ? 30 : s.wtype === "assault" ? 19 : s.wtype === "mg" ? 15 : 8;
+      s.aiHold = false;
+      s.aiGoal = null;
+      s.aiPace = 0.7;
+      (s as any).aiLos = false;
+      if (zd > st.r - 4) {
+        s.aiGoal = new THREE.Vector2(Z.cx + (Math.random() - 0.5) * 6, Z.cz + (Math.random() - 0.5) * 6);
+        s.aiPace = 1;
+      } else if (best) {
+        const from = new THREE.Vector3(sx, s.body.position.y + 0.16, sz);
+        const tp = new THREE.Vector3(best.body.position.x, best.body.position.y + 0.13, best.body.position.z);
+        const dir = tp.clone().sub(from);
+        const dist = dir.length();
+        dir.normalize();
+        const h = dist < range + 6 ? this.raycast(from, dir, s, dist + 0.5) : null;
+        const los = dist < 3 || (!!h && h.snail === best);
+        (s as any).aiLos = los;
+        if (los && dist < range) {
+          s.aiHold = dist > Math.max(3.2, range * 0.35);
+          if (!s.aiHold) {
+            // muito perto: afasta em arco
+            const a = Math.atan2(sx - best.body.position.x, sz - best.body.position.z) + s.aiStrafe * 0.9;
+            s.aiGoal = new THREE.Vector2(sx + Math.sin(a) * 3, sz + Math.cos(a) * 3);
+            s.aiPace = 0.5;
+          }
+          if (Math.random() < 0.2) s.aiStrafe *= -1;
+        } else {
+          s.aiGoal = new THREE.Vector2(best.body.position.x, best.body.position.z);
+          s.aiPace = 0.75;
+        }
+      } else {
+        s.aiGoal = null; // vaga pela região
+      }
+    }
+    const t = s.aiTarget;
+    if (t && t.alive && (s as any).aiLos) {
+      const dx = t.body.position.x - sx, dz = t.body.position.z - sz;
+      const dd = Math.hypot(dx, dz);
+      s.yaw += clamp(angDiff(s.yaw, Math.atan2(dx, dz)), -2.4 * dt, 2.4 * dt);
+      s.aiFire -= dt;
+      const facing = Math.abs(angDiff(s.yaw, Math.atan2(dx, dz))) < 0.35;
+      const range = s.wtype === "sniper" ? 32 : s.wtype === "assault" ? 21 : s.wtype === "mg" ? 17 : 9;
+      if (s.aiFire <= 0 && s.stagger <= 0 && facing && dd < range) {
+        const aim = new THREE.Vector3(t.body.position.x, t.body.position.y + 0.12, t.body.position.z);
+        s.tryFire(this.ctx, aim, 1.6 + dd * 0.07 + (t === this.player ? 0.6 : 0));
+        s.aiFire = s.wtype === "mg" || s.wtype === "assault" ? 0.12 + Math.random() * 0.16 : 1.1 + Math.random() * 0.9;
+        if ((s.wtype === "mg" || s.wtype === "assault") && Math.random() < 0.07) s.aiFire = 0.9 + Math.random();
+      }
+    }
+  }
+
+  // ---------- qualidade adaptativa (mantém o jogo fluido em qualquer máquina sem perder luneta!) ----------
+  setQuality(level: number) {
+    this.qualityLevel = level;
+    hud.quality = level;
+    const dpr = window.devicePixelRatio || 1;
+    const pr = [0.6, 0.8, 1.0, Math.min(dpr, 1.25)][level];
+    this.renderer.setPixelRatio(Math.min(dpr, pr));
+    const cw = this.container.clientWidth || window.innerWidth;
+    const ch = this.container.clientHeight || window.innerHeight;
+    this.renderer.setSize(cw, ch);
+    this.post.setSize(cw, ch);
+    settings.post = level >= 2;
+    this.env.sun.castShadow = level >= 1;
+    const smSize = level >= 3 ? 2048 : 1024;
+    if (this.env.sun.shadow.mapSize.x !== smSize) {
+      this.env.sun.shadow.mapSize.set(smSize, smSize);
+      this.env.sun.shadow.map?.dispose();
+      this.env.sun.shadow.map = null;
+    }
+  }
+
+  adaptQuality(rawDt: number) {
+    this.perfAcc += rawDt;
+    this.perfN++;
+    if (this.perfAcc < 2.5) return;
+    const fps = this.perfN / this.perfAcc;
+    this.perfAcc = 0;
+    this.perfN = 0;
+    if (fps < 24 && this.qualityLevel > 0) {
+      this.setQuality(this.qualityLevel - 1);
+      this.perfGood = 0;
+    } else if (fps > 48 && this.qualityLevel < 3) {
+      if (++this.perfGood >= 3) {
+        this.setQuality(this.qualityLevel + 1);
+        this.perfGood = 0;
+      }
+    } else this.perfGood = 0;
+  }
+
   // ---------- raycast ----------
   rebuildRayList() {
-    this.rayList = [...this.env.solids];
+    this.rayList = [...this.env.props];
     for (const s of this.snails) this.rayList.push(...s.proxies);
+    if (this.frogs) this.rayList.push(...this.frogs.proxies);
+  }
+
+  /** normal da face no mundo — considera a matriz da instância (árvores instanciadas!) */
+  private hitNormal(h: THREE.Intersection): THREE.Vector3 {
+    const n = h.face ? h.face.normal.clone() : new THREE.Vector3(0, 1, 0);
+    const o = h.object as THREE.InstancedMesh;
+    if (o.isInstancedMesh && h.instanceId !== undefined) {
+      o.getMatrixAt(h.instanceId, this._im);
+      n.transformDirection(this._im);
+    }
+    return n.transformDirection(h.object.matrixWorld);
+  }
+
+  private envKind(o: THREE.Object3D): Hit["kind"] {
+    const k = o.userData.kind;
+    return k === "ground" ? "ground" : k === "wood" ? "wood" : k === "rock" ? "rock" : "other";
   }
 
   raycast(o: THREE.Vector3, d: THREE.Vector3, exclude?: Snail, max = 150): Hit | null {
@@ -254,15 +521,19 @@ export class Game {
     this.raycaster.near = 0.02;
     this.raycaster.layers.set(1);
     const hits = this.raycaster.intersectObjects(this.rayList, false);
+    let best: Hit | null = null;
     for (const h of hits) {
       const sn = h.object.userData.snail as Snail | undefined;
       if (sn && sn === exclude) continue;
       if (sn && !sn.alive) continue;
-      const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
-      const kind = sn ? "snail" : h.object.userData.kind === "ground" ? "ground" : h.object.userData.kind === "wood" ? "wood" : h.object.userData.kind === "rock" ? "rock" : "other";
-      return { point: h.point.clone(), normal: n, dist: h.distance, kind, snail: sn, zone: h.object.userData.zone, object: h.object };
+      const frog = h.object.userData.frog as Frog | undefined;
+      const kind: Hit["kind"] = sn ? "snail" : frog ? "frog" : this.envKind(h.object);
+      best = { point: h.point.clone(), normal: this.hitNormal(h), dist: h.distance, kind, snail: sn, zone: h.object.userData.zone, object: h.object };
+      break;
     }
-    return null;
+    const g = this.env.rayGround(o, d, best ? best.dist : max);
+    if (g) return { point: g.point, normal: g.normal, dist: g.dist, kind: "ground", object: this.env.groundMesh };
+    return best;
   }
 
   raycastEnv(o: THREE.Vector3, d: THREE.Vector3, max = 4): Hit | null {
@@ -270,13 +541,15 @@ export class Game {
     this.raycaster.far = max;
     this.raycaster.near = 0.02;
     this.raycaster.layers.set(1);
-    const hits = this.raycaster.intersectObjects(this.env.solids, false);
+    const hits = this.raycaster.intersectObjects(this.env.props, false);
+    let best: Hit | null = null;
     for (const h of hits) {
-      const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
-      const kind = h.object.userData.kind === "ground" ? "ground" : h.object.userData.kind === "wood" ? "wood" : h.object.userData.kind === "rock" ? "rock" : "other";
-      return { point: h.point.clone(), normal: n, dist: h.distance, kind, object: h.object };
+      best = { point: h.point.clone(), normal: this.hitNormal(h), dist: h.distance, kind: this.envKind(h.object), object: h.object };
+      break;
     }
-    return null;
+    const g = this.env.rayGround(o, d, best ? best.dist : max);
+    if (g) return { point: g.point, normal: g.normal, dist: g.dist, kind: "ground", object: this.env.groundMesh };
+    return best;
   }
 
   // ---------- eventos / entrada ----------
@@ -302,7 +575,7 @@ export class Game {
       if (e.code === "KeyC") this.controlled().toggleRetract();
       if (e.code === "KeyR") this.controlled().reload();
       if (e.code === "KeyQ") api.next();
-      if (e.code === "Enter") this.controlled().alive || api.restart();
+      if (e.code === "Enter" && (!this.controlled().alive || hud.phase !== "playing")) api.restartAll();
       if (e.code === "Digit1") api.setWeapon("sniper");
       if (e.code === "Digit2") api.setWeapon("assault");
       if (e.code === "Digit3") api.setWeapon("shotgun");
@@ -359,7 +632,7 @@ export class Game {
     });
     this.on(window, "resize", () => this.resize());
     this.on(window, "wheel", (e: WheelEvent) => {
-      if (this.mouse.over) this.camDist = clamp(this.camDist + e.deltaY * 0.0022, 0.85, 3.4);
+      if (this.mouse.over) this.camDist = clamp(this.camDist + e.deltaY * 0.0014, 0.38, 2.4);
     });
   }
 
@@ -413,6 +686,8 @@ export class Game {
       s.inWorldSet(this.ctx, true);
     };
     api.restartTargets = () => {
+      this.matchTime = 0;
+      hud.phase = "playing";
       this.snails.forEach((s) => {
         if (!s.controlled) {
           s.reset();
@@ -428,6 +703,9 @@ export class Game {
       hud.killFeed = [];
     };
     api.restartAll = () => {
+      this.matchTime = 0;
+      hud.phase = "playing";
+      hud.zoneOut = false;
       this.snails.forEach((s) => {
         s.reset();
         s.inWorldSet(this.ctx, true);
@@ -496,7 +774,8 @@ export class Game {
   // ---------- sistema brutal de abates + falas reais sincronizadas ----------
   onKill(info: KillInfo) {
     this.updateHudSnails();
-    const byPlayer = info.killer === this.player || info.killer === undefined;
+    const zoneDeath = info.killer === undefined && this.time - ((info.victim as any).zoneHitAt ?? -99) < 0.4;
+    const byPlayer = info.killer === this.player || (info.killer === undefined && !zoneDeath);
     if (!byPlayer || info.victim === this.player) return;
 
     this.matchKills++;
@@ -657,6 +936,14 @@ export class Game {
     hud.controlled = this.snails.findIndex((s) => s.controlled);
     hud.kills = this.snails.filter((s) => !s.controlled && !s.alive).length;
     hud.total = this.snails.filter((s) => !s.controlled).length;
+    hud.alive = this.snails.filter((s) => s.alive).length;
+    const enemiesLeft = this.snails.filter((s) => !s.controlled && s.alive).length;
+    const me = this.snails.find((s) => s.controlled);
+    if (hud.phase === "playing" && this.started) {
+      if (me && !me.alive) hud.phase = "lost";
+      else if (enemiesLeft === 0) hud.phase = "won";
+      if (hud.phase !== "playing") document.exitPointerLock?.();
+    }
   }
 
   buildBars() {
@@ -682,11 +969,23 @@ export class Game {
     const w = this.container.clientWidth,
       h = this.container.clientHeight;
     const v = new THREE.Vector3();
+    const cam = this.camera.position;
     for (const b of this.bars) {
       const s = b.s;
       if (s.controlled || !s.alive) {
-        b.el.style.display = "none";
+        if (!b.hidden) {
+          b.el.style.display = "none";
+          b.hidden = true;
+        }
         b.lagPct = 100;
+        continue;
+      }
+      const dx = s.body.position.x - cam.x, dz = s.body.position.z - cam.z;
+      if (dx * dx + dz * dz > 40 * 40) {
+        if (!b.hidden) {
+          b.el.style.display = "none";
+          b.hidden = true;
+        }
         continue;
       }
       const pct = clamp(s.hp / s.maxHp, 0, 1) * 100;
@@ -694,21 +993,35 @@ export class Game {
       if (b.lagPct < pct) b.lagPct = pct;
       b.hitFlash = Math.max(0, b.hitFlash - dt * 3.8);
 
-      v.set(s.body.position.x, s.body.position.y + 0.92, s.body.position.z);
+      v.set(s.body.position.x, s.body.position.y + 0.36, s.body.position.z);
       const d = v.distanceTo(this.camera.position);
       v.project(this.camera);
       if (v.z > 1 || v.z < -1 || d > 38 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1) {
-        b.el.style.display = "none";
+        if (!b.hidden) {
+          b.el.style.display = "none";
+          b.hidden = true;
+        }
         continue;
       }
       const lockedOn = hud.aimTarget === s.name;
-      b.el.style.display = "block";
-      b.el.style.transform = `translate(${((v.x + 1) / 2) * w}px,${((1 - v.y) / 2) * h}px) scale(${b.hitFlash > 0.1 ? 1 + b.hitFlash * 0.16 : 1})`;
-      b.el.style.opacity = String(clamp(1.35 - d / 34, 0.4, 1));
-      b.fill.style.width = `${pct}%`;
-      b.lag.style.width = `${b.lagPct}%`;
-      b.bracket.style.color = b.hitFlash > 0.15 ? "#fde047" : lockedOn ? "#fca5a5" : "#e8f0dc";
-      b.bracket.textContent = b.hitFlash > 0.15 || lockedOn ? `[ ${s.name} ]` : s.name;
+      if (b.hidden) {
+        b.el.style.display = "block";
+        b.hidden = false;
+      }
+      b.el.style.transform = `translate(${(((v.x + 1) / 2) * w).toFixed(1)}px,${(((1 - v.y) / 2) * h).toFixed(1)}px) scale(${b.hitFlash > 0.1 ? 1 + b.hitFlash * 0.16 : 1})`;
+      b.el.style.opacity = String(clamp(1.35 - d / 34, 0.4, 1).toFixed(2));
+      b.fill.style.width = `${pct.toFixed(1)}%`;
+      b.lag.style.width = `${b.lagPct.toFixed(1)}%`;
+      const col = b.hitFlash > 0.15 ? "#fde047" : lockedOn ? "#fca5a5" : "#e8f0dc";
+      if (b.color !== col) {
+        b.bracket.style.color = col;
+        b.color = col;
+      }
+      const txt = b.hitFlash > 0.15 || lockedOn ? `[ ${s.name} ]` : s.name;
+      if (b.text !== txt) {
+        b.bracket.textContent = txt;
+        b.text = txt;
+      }
     }
   }
 
@@ -727,6 +1040,7 @@ export class Game {
     const dt = rawDt * settings.timeScale * hitStopMul;
     this.fpsAcc += rawDt;
     this.fpsN++;
+    if (this.started) this.adaptQuality(rawDt);
     if (this.fpsAcc > 0.5) {
       hud.fps = Math.round(this.fpsN / this.fpsAcc);
       this.fpsAcc = 0;
@@ -766,10 +1080,11 @@ export class Game {
     this.post.speed.uniforms.uKillFlash.value = this.killFlashAmt;
     this.post.speed.uniforms.uKillColor.value.copy(this.killFlashCol);
 
-    if (this.post.gtao) this.post.gtao.enabled = settings.post && settings.ao;
-    this.post.bloom.enabled = settings.post;
+    const hasScreenFx = this.zoomK > 0.02 || this.speedFx > 0.01 || this.hurtAmt > 0.01 || this.killFlashAmt > 0.01;
+    if (this.post.gtao) this.post.gtao.enabled = settings.post && this.qualityLevel >= 3 && settings.ao;
+    this.post.bloom.enabled = settings.post && this.qualityLevel >= 2;
     this.fx.setCamera(this.camera, this.renderer.domElement.height);
-    if (settings.post) this.post.render(rawDt);
+    if ((settings.post && this.qualityLevel >= 2) || hasScreenFx) this.post.render(rawDt);
     else this.renderer.render(this.scene, this.camera);
   };
 
@@ -845,7 +1160,7 @@ export class Game {
     this.mouse.leftEdge = false;
     for (const s of this.snails) {
       const isCtl = s === pl;
-      if (!isCtl && settings.aggressive && s.alive && pl.alive && s.mode === "walk") this.aggressiveAI(s, pl, dt);
+      if (!isCtl && this.started && settings.aggressive && s.alive) this.battleAI(s, dt);
       s.update(
         dt,
         this.ctx,
@@ -857,7 +1172,7 @@ export class Game {
     }
 
     // ---- ambiente ----
-    const movers = this.snails
+    const movers = [pl, ...this.snails.filter((s) => s !== pl)]
       .filter((s) => s.alive || s.shattered)
       .map((s) => ({
         x: s.body.position.x,
@@ -868,6 +1183,13 @@ export class Game {
         vz: s.body.velocity.z,
       }));
     this.env.update(dt, this.time, movers, this.camera);
+    this.env.atmosphere(rawDt, this.camera.position.x, this.camera.position.z, this.time);
+    if (this.started && hud.phase === "playing") {
+      this.matchTime += dt;
+      hud.matchTime = this.matchTime;
+    }
+    this.updateZone(this.started && hud.phase === "playing" ? dt : 0);
+    this.frogs.update(dt, this.time, this.snails.filter((x) => x.alive).map((x) => ({ x: x.body.position.x, z: x.body.position.z })), this.camera.position);
     this.fx.update(dt);
 
     // ---- efeitos de velocidade e flashes ----
@@ -976,22 +1298,22 @@ export class Game {
     cam.fov = this.fov;
     cam.updateProjectionMatrix();
 
-    // Foco próximo sobre o caracol de 90 cm
+    // Foco próximo sobre o caracol de ~35 cm (abaixo das gramas!)
     const fx = pl.body.position.x,
       fz = pl.body.position.z;
-    const fy = pl.body.position.y + (ball ? 0.18 : 0.24);
+    const fy = pl.body.position.y + (ball ? 0.08 : 0.105);
     const f = 1 - Math.exp(-(ball ? 8 : 10) * rawDt);
     this.focus.x += (fx - this.focus.x) * f;
     this.focus.y += (fy - this.focus.y) * (1 - Math.exp(-7 * rawDt));
     this.focus.z += (fz - this.focus.z) * f;
 
-    // Câmera próxima no modo marcha (~1.32m) + aproximação ao eixo da luneta ao mirar!
-    const userZoomOffset = (this.camDist - 1.45) * 0.65;
-    const baseDist = ball ? 1.95 + userZoomOffset : 1.32 + userZoomOffset;
-    const adsDist = isOpticRifle ? 0.15 : 0.95;
-    const dist = baseDist * (1 - this.zoomK) + adsDist * this.zoomK + this.speedFx * 0.42;
+    // Câmera próxima no modo marcha (~0.66m) + aproximação ao eixo da luneta ao mirar!
+    const userZoomOffset = (this.camDist - 0.70) * 0.65;
+    const baseDist = ball ? 0.94 + userZoomOffset : 0.66 + userZoomOffset;
+    const adsDist = isOpticRifle ? 0.07 : 0.42;
+    const dist = baseDist * (1 - this.zoomK) + adsDist * this.zoomK + this.speedFx * 0.28;
 
-    const targetShoulder = ball ? 0.18 : isOpticRifle ? 0.34 * (1 - this.zoomK) : 0.34 * (1 - this.zoomK * 0.15);
+    const targetShoulder = ball ? 0.08 : isOpticRifle ? 0.145 * (1 - this.zoomK) : 0.145 * (1 - this.zoomK * 0.15);
     this.shoulder += (targetShoulder - this.shoulder) * (1 - Math.exp(-10 * rawDt));
 
     const cp = Math.cos(this.pitch),
@@ -1021,8 +1343,8 @@ export class Game {
     // Altura do foco: durante ADS com rifle óptico, posiciona a altura exatamente na linha da luneta acima do casco,
     // deixando as anteninhas do caracol visíveis na frente/baixo levemente desfocadas!
     const focus = this.focus.clone();
-    focus.y += (ball ? 0.10 : 0.16) * (1 - this.zoomK) + (isOpticRifle ? 0.29 : 0.22) * this.zoomK;
-    if (pl.onWall) focus.addScaledVector(pl.surfNormal, 0.22);
+    focus.y += (ball ? 0.05 : 0.068) * (1 - this.zoomK) + (isOpticRifle ? 0.125 : 0.092) * this.zoomK;
+    if (pl.onWall) focus.addScaledVector(pl.surfNormal, 0.10);
     const desired = focus
       .clone()
       .addScaledVector(fwd, -dist)
@@ -1037,20 +1359,20 @@ export class Game {
       if (len > 0.05) {
         toCam.divideScalar(len);
         this.raycaster.set(focus, toCam);
-        this.raycaster.far = len + 0.25;
-        this.raycaster.near = 0.05;
+        this.raycaster.far = len + 0.18;
+        this.raycaster.near = 0.03;
         this.raycaster.layers.set(1);
-        const hits = this.raycaster.intersectObjects(this.env.solids, false);
+        const hits = this.raycaster.intersectObjects(this.env.props, false);
         let use = len;
         for (const h of hits) {
           if (h.object.userData.kind === "ground") continue;
-          use = Math.max(0.28, h.distance - 0.16);
+          use = Math.max(0.14, h.distance - 0.08);
           break;
         }
         pos = focus.clone().addScaledVector(toCam, use);
       }
     }
-    pos.y = Math.max(pos.y, this.env.groundHeight(pos.x, pos.z) + 0.18);
+    pos.y = Math.max(pos.y, this.env.groundHeight(pos.x, pos.z) + 0.075);
 
     // vibração / tremor
     const shake = this.shakeAmt * 0.035 + this.speedFx * 0.004;
@@ -1100,6 +1422,12 @@ export class Game {
                 ? "ESTABILIZANDO"
                 : "EXTENDENDO";
     this.updateHudSnails();
+    hud.frogsAlive = this.frogs.alive;
+    hud.yaw = this.yaw;
+    const map: { x: number; z: number; k: number }[] = [];
+    for (const sn of this.snails) if (sn.alive) map.push({ x: sn.body.position.x, z: sn.body.position.z, k: sn.controlled ? 1 : 0 });
+    for (const f of this.frogs.frogs) if (f.state !== "dead") map.push({ x: f.group.position.x, z: f.group.position.z, k: 3 });
+    hud.map = map;
   }
 
   dispose() {

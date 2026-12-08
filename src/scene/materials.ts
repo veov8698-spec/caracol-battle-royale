@@ -205,7 +205,7 @@ export function pbrMaterial(
 
 /* ------------------------------ terreno ------------------------------- */
 export function terrainMaterial(
-  tex: { grass: PBRSet; dirt: PBRSet; mud: PBRSet; pebble: PBRSet; rock: PBRSet },
+  tex: { grass: PBRSet; dirt: PBRSet; mud: PBRSet; pebble: PBRSet; rock: PBRSet; forest: PBRSet },
   stampTex?: THREE.DataTexture,
   stampOrigin: [number, number] = [-50, -50],
   stampSize = 100
@@ -224,6 +224,7 @@ export function terrainMaterial(
     shader.uniforms.tMud = { value: tex.mud.map };
     shader.uniforms.tPebble = { value: tex.pebble.map };
     shader.uniforms.tRock = { value: tex.rock.map };
+    shader.uniforms.tForest = { value: tex.forest.map };
     shader.uniforms.tNoise = SHARED.uNoise;
     shader.uniforms.tStamp = { value: fallbackStamp };
     shader.uniforms.uStampOrigin = { value: new THREE.Vector2(stampOrigin[0], stampOrigin[1]) };
@@ -232,21 +233,21 @@ export function terrainMaterial(
       .replace(
         "#include <common>",
         `#include <common>
-        attribute vec4 aSplat; attribute float aTint;
-        varying vec4 vSplat; varying float vTint; varying vec3 vWPos; varying vec3 vWN;`
+        attribute vec4 aSplat; attribute float aTint; attribute float aForest;
+        varying vec4 vSplat; varying float vTint; varying float vForest; varying vec3 vWPos; varying vec3 vWN;`
       )
       .replace(
         "#include <project_vertex>",
         `#include <project_vertex>
-        vSplat = aSplat; vTint = aTint; vWPos = (modelMatrix*vec4(transformed,1.0)).xyz; vWN = normalize(mat3(modelMatrix)*objectNormal);`
+        vSplat = aSplat; vTint = aTint; vForest = aForest; vWPos = (modelMatrix*vec4(transformed,1.0)).xyz; vWN = normalize(mat3(modelMatrix)*objectNormal);`
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
         `#include <common>
-        uniform sampler2D tGrass,tDirt,tMud,tPebble,tRock,tNoise,tStamp;
+        uniform sampler2D tGrass,tDirt,tMud,tPebble,tRock,tForest,tNoise,tStamp;
         uniform vec2 uStampOrigin; uniform float uStampSize;
-        varying vec4 vSplat; varying float vTint; varying vec3 vWPos; varying vec3 vWN;
+        varying vec4 vSplat; varying float vTint; varying float vForest; varying vec3 vWPos; varying vec3 vWN;
         ${STREAM_GLSL} ${PERTURB}
         float gH = 0.5;
         vec4 aT(sampler2D t, vec2 p, float s){
@@ -269,6 +270,11 @@ export function terrainMaterial(
         vec4 w = max(hh - (mx - 0.3), 0.0); w /= max(w.x+w.y+w.z+w.w, 1e-5);
         vec3 col = g.rgb*w.x + d.rgb*w.y + mu.rgb*w.z + pb.rgb*w.w;
         gH = dot(w, vec4(g.a, d.a, mu.a, pb.a));
+        // chão de floresta (ambientCG): folhas, musgo e raízes — domina sob as copas, cede à lama/pedra
+        vec4 fl = aT(tForest, p, 0.45);
+        float fW = clamp(vForest * 1.15 - w.z * 0.7 - w.w * 0.6 + (fl.a - 0.5) * 0.35, 0.0, 1.0);
+        fW = smoothstep(0.12, 0.8, fW) * step(0.01, vForest);
+        col = mix(col, fl.rgb * 0.92, fW); gH = mix(gH, fl.a, fW);
         // rocha por inclinação (triplanar)
         vec3 tw = pow(abs(vWN), vec3(4.0)); tw /= max(tw.x+tw.y+tw.z, 1e-5);
         vec4 rx = texture2D(tRock, vWPos.zy*0.33), ry = texture2D(tRock, vWPos.xz*0.31+0.3), rz = texture2D(tRock, vWPos.xy*0.35+0.6);
@@ -284,7 +290,7 @@ export function terrainMaterial(
         // umidade perto do riacho e na lama úmida
         float ds = abs(vWPos.z - streamZ(vWPos.x)); float hw = streamHalfW(vWPos.x);
         float wet = (1.0 - smoothstep(hw+0.4, hw+3.2, ds)) * (1.0 - smoothstep(0.0, 0.55, vWPos.y - waterY(vWPos.x)));
-        float mudWet = w.z * (1.0 - smoothstep(0.30, 0.72, gH));
+        float mudWet = w.z * (1.0 - fW) * (1.0 - smoothstep(0.30, 0.72, gH));
         // marcas dinâmicas dos caracóis (rastro de muco, poças e impactos)
         vec2 suv = (p - uStampOrigin) / uStampSize;
         float inS = step(0.0, suv.x)*step(suv.x, 1.0)*step(0.0, suv.y)*step(suv.y, 1.0);
@@ -300,6 +306,7 @@ export function terrainMaterial(
         "#include <roughnessmap_fragment>",
         `float roughnessFactor = roughness;
          roughnessFactor = dot(w, vec4(0.90, 0.88, mix(0.11, 0.34, smoothstep(0.32,0.65,gH)), 0.46));
+         roughnessFactor = mix(roughnessFactor, 0.93, fW);
          roughnessFactor = mix(roughnessFactor, 0.86, rockW*0.5);
          roughnessFactor = mix(roughnessFactor, 0.14, gWetAll*0.88);`
       )
@@ -374,11 +381,13 @@ export function foliageMaterial(map: THREE.Texture, opts: { alphaTest?: number; 
 }
 
 export function grassMaterial() {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0, side: THREE.DoubleSide });
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0, side: THREE.DoubleSide });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = SHARED.uTime;
+    shader.uniforms.uSunView = SHARED.uSunView;
+    shader.uniforms.uSunColor = SHARED.uSunColor;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", `#include <common>\nuniform float uTime;`)
+      .replace("#include <common>", `#include <common>\nuniform float uTime; varying float vTip;`)
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
@@ -388,14 +397,27 @@ export function grassMaterial() {
           #else
             vec3 ip = vec3(0.0);
           #endif
+          float distFade = smoothstep(56.0, 34.0, length(ip - cameraPosition));
           float hk = position.y * position.y;
           float ph = ip.x*0.31 + ip.z*0.47;
-          transformed.x += (sin(uTime*1.7 + ph) * 0.06 + sin(uTime*3.1 + ph*2.3)*0.02) * hk * 2.0;
-          transformed.z += (sin(uTime*1.3 + ph*1.3) * 0.04) * hk * 2.0;
+          transformed.x += (sin(uTime*1.7 + ph) * 0.06 + sin(uTime*3.1 + ph*2.3)*0.02) * hk * 1.8 * distFade;
+          transformed.z += (sin(uTime*1.3 + ph*1.3) * 0.04) * hk * 1.8 * distFade;
+          transformed *= distFade;
+          vTip = clamp(position.y, 0.0, 1.0);
         }`
       );
-    shader.fragmentShader = FIX_FACE(shader.fragmentShader);
+    shader.fragmentShader = FIX_FACE(shader.fragmentShader)
+      .replace("#include <common>", `#include <common>\nuniform vec3 uSunView; uniform vec3 uSunColor; varying float vTip;`)
+      .replace(
+        "#include <opaque_fragment>",
+        `{
+          vec3 V = normalize(vViewPosition);
+          float back = pow(clamp(dot(-V, uSunView)*0.5+0.5, 0.0, 1.0), 3.0);
+          outgoingLight += diffuseColor.rgb * uSunColor * back * vTip * 0.24;
+        }
+        #include <opaque_fragment>`
+      );
   };
-  m.customProgramCacheKey = () => "grass";
+  m.customProgramCacheKey = () => "grass_v2";
   return m;
 }

@@ -57,6 +57,12 @@ import pebbleA from "../assets/env/pebble_a.webp";
 import pebbleN from "../assets/env/pebble_n.jpg";
 import pebbleR from "../assets/env/pebble_r.jpg";
 
+import forestA from "../assets/env/forest_a.webp";
+import forestN from "../assets/env/forest_n.jpg";
+import forestR from "../assets/env/forest_r.jpg";
+import mossA from "../assets/env/moss_a.webp";
+import mossN from "../assets/env/moss_n.jpg";
+import mossR from "../assets/env/moss_r.jpg";
 import rockA from "../assets/env/rock_a.webp";
 import rockN from "../assets/env/rock_n.jpg";
 import rockR from "../assets/env/rock_r.jpg";
@@ -160,6 +166,14 @@ export function pebbleTexture(): PBRSet {
 }
 export function rockTexture(): PBRSet {
   return makeACGSet("rocha-molhada-acg", rockA, rockN, rockR, { normalStrength: 1.35, baseRoughness: 0.78, texelsPerMeter: 256 });
+}
+/** Chão de floresta (ambientCG Ground037): folhas secas, raízes e musgo */
+export function forestFloorTexture(): PBRSet {
+  return makeACGSet("chao-floresta-acg", forestA, forestN, forestR, { normalStrength: 1.3, baseRoughness: 0.92, texelsPerMeter: 256 });
+}
+/** Musgo (ambientCG Moss002) para bases de árvores e troncos caídos */
+export function mossTexture(): PBRSet {
+  return makeACGSet("musgo-acg", mossA, mossN, mossR, { normalStrength: 1.2, baseRoughness: 0.95, texelsPerMeter: 256 });
 }
 export function tilledSoilTexture(): PBRSet {
   return makeACGSet("terra-horta-acg", tilledA, tilledN, tilledR, { normalStrength: 1.25, baseRoughness: 0.86, texelsPerMeter: 256 });

@@ -12,7 +12,7 @@ export const settings = {
   post: true,
   ao: false,
   wander: true,
-  aggressive: false,
+  aggressive: true,
   climb: true,
   announcer: true,
 };
@@ -98,6 +98,21 @@ export const hud = {
   activeCallout: null as KillEvent | null,
   killFeed: [] as KillEvent[],
   streak: 0,
+  // ---- partida / mapa ----
+  phase: "playing" as "playing" | "won" | "lost",
+  alive: 0,
+  frogsAlive: 0,
+  frogsKilled: 0,
+  zoneR: 64,
+  zoneCx: 2,
+  zoneCz: 6,
+  zoneTxt: "",
+  zoneShrinking: false,
+  zoneOut: false,
+  matchTime: 0,
+  quality: 3,
+  yaw: 0,
+  map: [] as { x: number; z: number; k: number }[],
 };
 
 export const api: Record<string, (...a: any[]) => any> = {};

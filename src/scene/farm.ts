@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mulberry32, rr, fbm, smoothstep, type Rng } from "./noise";
-import { H, GARDEN, HOUSE, houseToWorld, normalAt } from "./terrain";
+import { H, GARDEN, HOUSE, houseToWorld, normalAt, PUDDLES } from "./terrain";
 import { register, REGISTRY, type Placed } from "./layout";
 import { GeoBuilder } from "./geo";
 import { tuftGeometry, rockGeometry, srgb } from "./flora";
@@ -624,7 +624,7 @@ export function createHens() {
         for (const a of avoid) {
           const ox = h.m.position.x - a.x, oz = h.m.position.z - a.z;
           const od = Math.hypot(ox, oz);
-          const minD = a.r + 0.55;
+          const minD = a.r + 0.42;
           if (od < minD) {
             const nx = od > 1e-4 ? ox / od : 1;
             const nz = od > 1e-4 ? oz / od : 0;
@@ -669,7 +669,7 @@ export function createPuddles() {
   const group = new THREE.Group();
   group.name = "pocas";
   const mat = new THREE.MeshStandardMaterial({ color: srgb(0.16, 0.12, 0.09), roughness: 0.05, metalness: 0, transparent: true, opacity: 0.6, envMapIntensity: 0.35, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false });
-  const spots: [number, number, number][] = [[12.5, 13.6, 1.3], [20.5, 14, 1.0], [1.8, 5.2, 0.8], [-6.5, 16.2, 1.1], [-9, -7.2, 0.7], [25, 16.5, 0.9], [8.2, 4.6, 0.6]];
+  const spots = PUDDLES;
   for (const [x, z, r] of spots) {
     const shape = new THREE.Shape();
     const n = 24;
