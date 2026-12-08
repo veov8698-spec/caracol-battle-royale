@@ -67,7 +67,7 @@ type SnailBar = {
 export class Game {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(62, 1, 0.04, 160);
+  camera = new THREE.PerspectiveCamera(62, 1, 0.06, 2600);
   world = new CANNON.World();
   env!: Env;
   fx!: FX;
@@ -83,9 +83,9 @@ export class Game {
   yaw = 0;
   pitch = 0.14;
   focus = new THREE.Vector3();
-  // Câmera bem próxima e envolvente do caracol!
-  camDist = 2.45;
-  shoulder = 0.54;
+  // Câmera próxima envolvente para caracol de 90 cm!
+  camDist = 1.45;
+  shoulder = 0.34;
   camRoll = 0;
   camSwayVelX = 0;
   camSwayVelY = 0;
@@ -208,14 +208,14 @@ export class Game {
       hurtFlash: (a) => (self.hurtAmt = Math.max(self.hurtAmt, a)),
     };
 
-    // ---- caracóis (spawn do jogador com linha de visão livre!) ----
+    // ---- caracóis na fazenda rural (spawns livres ao longo do pátio, pedras e horta) ----
     const defs: { m: number; pos: [number, number]; w: WeaponType; name: string; tint: number[] }[] = [
-      { m: 0, pos: [-0.4, 11.4], w: "assault", name: "SOLDADO-01", tint: [1, 1, 1] },
-      { m: 1, pos: [-5.2, 3.8], w: "shotgun", name: "ALVO-01", tint: [1, 0.93, 0.85] },
-      { m: 0, pos: [7.6, -2.5], w: "mg", name: "ALVO-02", tint: [0.92, 1, 0.9] },
-      { m: 1, pos: [-2.2, -7.8], w: "sniper", name: "ALVO-03", tint: [1, 0.9, 0.95] },
-      { m: 0, pos: [6.2, -10.8], w: "assault", name: "ALVO-04", tint: [0.95, 0.95, 1.05] },
-      { m: 1, pos: [-9.8, -5.6], w: "mg", name: "ALVO-05", tint: [1.05, 0.97, 0.9] },
+      { m: 0, pos: [-1.5, 13.5], w: "assault", name: "SOLDADO-01", tint: [1, 1, 1] },
+      { m: 1, pos: [-5.5, 6.2], w: "shotgun", name: "ALVO-01", tint: [1, 0.93, 0.85] },
+      { m: 0, pos: [4.5, 2.5], w: "mg", name: "ALVO-02", tint: [0.92, 1, 0.9] },
+      { m: 1, pos: [13.8, 10.8], w: "sniper", name: "ALVO-03", tint: [1, 0.9, 0.95] },
+      { m: 0, pos: [-10.2, 14.2], w: "assault", name: "ALVO-04", tint: [0.95, 0.95, 1.05] },
+      { m: 1, pos: [-3.2, -11.5], w: "mg", name: "ALVO-05", tint: [1.05, 0.97, 0.9] },
     ];
     defs.forEach((d, i) => {
       const s = new Snail(i, d.m, d.name, new THREE.Color(...(d.tint as [number, number, number])), this.ctx, new THREE.Vector3(d.pos[0], 0, d.pos[1]), d.w);
@@ -225,7 +225,7 @@ export class Game {
     this.player.controlled = true;
     this.ctx.player = this.player;
     this.yaw = this.player.yaw - Math.PI;
-    this.focus.set(this.player.body.position.x, 0.8, this.player.body.position.z);
+    this.focus.set(this.player.body.position.x, this.player.body.position.y + 0.45, this.player.body.position.z);
     this.rebuildRayList();
     this.buildBars();
 
@@ -297,6 +297,7 @@ export class Game {
       this.started = true;
       this.keys.add(e.code);
       initAudio();
+      sfx.cue("combat_start", 12000);
       if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab"].includes(e.code)) e.preventDefault();
       if (e.code === "KeyC") this.controlled().toggleRetract();
       if (e.code === "KeyR") this.controlled().reload();
@@ -318,6 +319,8 @@ export class Game {
       // O primeiro clique apenas inicia e captura o mouse, sem disparar tiro acidental!
       if (!this.started) {
         this.started = true;
+        initAudio();
+        sfx.cue("combat_start", 12000);
         return;
       }
       if (e.button === 0) {
@@ -356,7 +359,7 @@ export class Game {
     });
     this.on(window, "resize", () => this.resize());
     this.on(window, "wheel", (e: WheelEvent) => {
-      if (this.mouse.over) this.camDist = clamp(this.camDist + e.deltaY * 0.0022, 1.65, 5.2);
+      if (this.mouse.over) this.camDist = clamp(this.camDist + e.deltaY * 0.0022, 0.85, 3.4);
     });
   }
 
@@ -864,7 +867,7 @@ export class Game {
         vx: s.body.velocity.x,
         vz: s.body.velocity.z,
       }));
-    this.env.update(dt, this.time, movers);
+    this.env.update(dt, this.time, movers, this.camera);
     this.fx.update(dt);
 
     // ---- efeitos de velocidade e flashes ----
@@ -973,22 +976,22 @@ export class Game {
     cam.fov = this.fov;
     cam.updateProjectionMatrix();
 
-    // Foco bem próximo e suavizado sobre o caracol
+    // Foco próximo sobre o caracol de 90 cm
     const fx = pl.body.position.x,
       fz = pl.body.position.z;
-    const fy = pl.body.position.y + (ball ? 0.36 : 0.44);
+    const fy = pl.body.position.y + (ball ? 0.18 : 0.24);
     const f = 1 - Math.exp(-(ball ? 8 : 10) * rawDt);
     this.focus.x += (fx - this.focus.x) * f;
     this.focus.y += (fy - this.focus.y) * (1 - Math.exp(-7 * rawDt));
     this.focus.z += (fz - this.focus.z) * f;
 
-    // Câmera bem próxima do caracol no modo marcha (~2.15m) + suave aproximação para o eixo da luneta ao mirar!
-    const userZoomOffset = (this.camDist - 2.45) * 0.65;
-    const baseDist = ball ? 3.25 + userZoomOffset : 2.15 + userZoomOffset;
-    const adsDist = isOpticRifle ? 0.24 : 1.55; // na luneta de sniper/assalto, posiciona bem atrás da torre mirando sobre as anteninhas!
-    const dist = baseDist * (1 - this.zoomK) + adsDist * this.zoomK + this.speedFx * 0.65;
+    // Câmera próxima no modo marcha (~1.32m) + aproximação ao eixo da luneta ao mirar!
+    const userZoomOffset = (this.camDist - 1.45) * 0.65;
+    const baseDist = ball ? 1.95 + userZoomOffset : 1.32 + userZoomOffset;
+    const adsDist = isOpticRifle ? 0.15 : 0.95;
+    const dist = baseDist * (1 - this.zoomK) + adsDist * this.zoomK + this.speedFx * 0.42;
 
-    const targetShoulder = ball ? 0.3 : isOpticRifle ? 0.56 * (1 - this.zoomK) : 0.56 * (1 - this.zoomK * 0.15);
+    const targetShoulder = ball ? 0.18 : isOpticRifle ? 0.34 * (1 - this.zoomK) : 0.34 * (1 - this.zoomK * 0.15);
     this.shoulder += (targetShoulder - this.shoulder) * (1 - Math.exp(-10 * rawDt));
 
     const cp = Math.cos(this.pitch),
@@ -1018,8 +1021,8 @@ export class Game {
     // Altura do foco: durante ADS com rifle óptico, posiciona a altura exatamente na linha da luneta acima do casco,
     // deixando as anteninhas do caracol visíveis na frente/baixo levemente desfocadas!
     const focus = this.focus.clone();
-    focus.y += (ball ? 0.22 : 0.34) * (1 - this.zoomK) + (isOpticRifle ? 0.58 : 0.42) * this.zoomK;
-    if (pl.onWall) focus.addScaledVector(pl.surfNormal, 0.38);
+    focus.y += (ball ? 0.10 : 0.16) * (1 - this.zoomK) + (isOpticRifle ? 0.29 : 0.22) * this.zoomK;
+    if (pl.onWall) focus.addScaledVector(pl.surfNormal, 0.22);
     const desired = focus
       .clone()
       .addScaledVector(fwd, -dist)
@@ -1041,13 +1044,13 @@ export class Game {
         let use = len;
         for (const h of hits) {
           if (h.object.userData.kind === "ground") continue;
-          use = Math.max(0.45, h.distance - 0.22);
+          use = Math.max(0.28, h.distance - 0.16);
           break;
         }
         pos = focus.clone().addScaledVector(toCam, use);
       }
     }
-    pos.y = Math.max(pos.y, 0.26);
+    pos.y = Math.max(pos.y, this.env.groundHeight(pos.x, pos.z) + 0.18);
 
     // vibração / tremor
     const shake = this.shakeAmt * 0.035 + this.speedFx * 0.004;

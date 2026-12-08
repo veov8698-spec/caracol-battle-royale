@@ -13,8 +13,13 @@ import quadKillUrl from "../assets/sfx/quad_kill.mp3";
 import sniperEliminatedUrl from "../assets/sfx/sniper_eliminated.mp3";
 import targetEliminatedUrl from "../assets/sfx/target_eliminated.mp3";
 import tripleKillUrl from "../assets/sfx/triple_kill.mp3";
+import shellCrackUrl from "../assets/sfx/shell_crack.mp3";
+import reloadVoUrl from "../assets/sfx/reload_vo.mp3";
+import combatStartUrl from "../assets/sfx/combat_start.mp3";
 
-const VOICE_URLS: Record<KillCalloutId, string> = {
+export type VoiceCueId = KillCalloutId | "shell_crack" | "reload_vo" | "combat_start";
+
+const VOICE_URLS: Record<VoiceCueId, string> = {
   first_blood: firstBloodUrl,
   headshot: headshotUrl,
   double_kill: doubleKillUrl,
@@ -27,6 +32,9 @@ const VOICE_URLS: Record<KillCalloutId, string> = {
   clean_shot: cleanShotUrl,
   hostile_down: hostileDownUrl,
   target_eliminated: targetEliminatedUrl,
+  shell_crack: shellCrackUrl,
+  reload_vo: reloadVoUrl,
+  combat_start: combatStartUrl,
 };
 
 let ctx: AudioContext | null = null;
@@ -36,13 +44,14 @@ let noiseBuf: AudioBuffer;
 let rollGain: GainNode;
 let rollFilter: BiquadFilterNode;
 
-const voiceBuffers = new Map<KillCalloutId, AudioBuffer>();
-const voiceLoading = new Map<KillCalloutId, Promise<AudioBuffer | null>>();
+const voiceBuffers = new Map<VoiceCueId, AudioBuffer>();
+const voiceLoading = new Map<VoiceCueId, Promise<AudioBuffer | null>>();
+const cueCooldown = new Map<VoiceCueId, number>();
 let activeVoiceSrc: AudioBufferSourceNode | null = null;
-let voiceQueue: KillCalloutId[] = [];
+let voiceQueue: VoiceCueId[] = [];
 let voicePlaying = false;
 
-async function decodeVoice(id: KillCalloutId): Promise<AudioBuffer | null> {
+async function decodeVoice(id: VoiceCueId): Promise<AudioBuffer | null> {
   if (voiceBuffers.has(id)) return voiceBuffers.get(id)!;
   if (voiceLoading.has(id)) return voiceLoading.get(id)!;
   if (!ctx) return null;
@@ -59,7 +68,7 @@ async function decodeVoice(id: KillCalloutId): Promise<AudioBuffer | null> {
 }
 
 function preloadVoices() {
-  (Object.keys(VOICE_URLS) as KillCalloutId[]).forEach((id) => {
+  (Object.keys(VOICE_URLS) as VoiceCueId[]).forEach((id) => {
     void decodeVoice(id);
   });
 }
@@ -203,7 +212,7 @@ function tone(f0: number, f1: number, dur: number, vol: number, type: Oscillator
 }
 
 export const sfx = {
-  announce(id: KillCalloutId, interrupt = false) {
+  announce(id: VoiceCueId, interrupt = false) {
     if (!settings.announcer) return;
     initAudio();
     if (interrupt && activeVoiceSrc) {
@@ -220,6 +229,14 @@ export const sfx = {
     if (voiceQueue.length >= 2) voiceQueue.shift();
     voiceQueue.push(id);
     if (!voicePlaying) playNextVoice();
+  },
+
+  cue(id: VoiceCueId, cooldownMs = 4000) {
+    if (!settings.announcer) return;
+    const now = performance.now();
+    if (now - (cueCooldown.get(id) ?? 0) < cooldownMs) return;
+    cueCooldown.set(id, now);
+    this.announce(id, false);
   },
 
   shot(type: string, vol = 1) {
