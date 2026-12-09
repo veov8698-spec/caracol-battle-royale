@@ -407,6 +407,29 @@ const _v = new THREE.Vector3(),
 
 const SPINE_N = 7;
 
+let _contactTex: THREE.CanvasTexture | null = null;
+let _contactGeo: THREE.PlaneGeometry | null = null;
+function snailContactResources() {
+  if (!_contactTex) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const g = c.getContext("2d")!;
+    const gr = g.createRadialGradient(32, 32, 2, 32, 32, 32);
+    gr.addColorStop(0, "rgba(0,0,0,0.88)");
+    gr.addColorStop(0.45, "rgba(0,0,0,0.52)");
+    gr.addColorStop(0.8, "rgba(0,0,0,0.14)");
+    gr.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 64, 64);
+    _contactTex = new THREE.CanvasTexture(c);
+  }
+  if (!_contactGeo) {
+    _contactGeo = new THREE.PlaneGeometry(1, 1);
+    _contactGeo.rotateX(-Math.PI / 2);
+  }
+  return { tex: _contactTex, geo: _contactGeo };
+}
+
 export class Snail {
   id: number;
   name: string;
@@ -544,6 +567,7 @@ export class Snail {
   skinPos: Float32Array;
   sw: SkinW;
   normalTick = 0;
+  contactShadow: THREE.Mesh;
   private envRef: Env;
 
   constructor(id: number, modelIdx: number, name: string, tint: THREE.Color, ctx: Ctx, spawn: THREE.Vector3, wtype: WeaponType) {
@@ -635,6 +659,19 @@ export class Snail {
     mkProxy(0, 0.11, 0.24, 0.16, 0.12, 0.2, "body", this.root);
 
     ctx.scene.add(this.root);
+    const cs = snailContactResources();
+    const csMat = new THREE.MeshBasicMaterial({
+      map: cs.tex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
+      opacity: 0.78,
+    });
+    this.contactShadow = new THREE.Mesh(cs.geo, csMat);
+    this.contactShadow.renderOrder = 3;
+    ctx.scene.add(this.contactShadow);
     this.trail = new Trail(ctx.scene);
     this.body = new CANNON.Body({ mass: 7, material: ctx.mSnail, linearDamping: 0.02, angularDamping: 0.9, allowSleep: false });
     this.body.addShape(new CANNON.Sphere(this.R));
@@ -2076,6 +2113,30 @@ export class Snail {
       this.animateWeapon(dt, ctx, input, aimPoint);
     }
 
+    // Oclusão de contato realista colando o caracol no chão / tronco
+    const csMat = this.contactShadow.material as THREE.MeshBasicMaterial;
+    if (cd2 < 28 * 28 && !this.shattered) {
+      this.contactShadow.visible = true;
+      const retractK = this.retract;
+      if (this.onWall && this.hasSurfHit) {
+        this.contactShadow.position.copy(this.surfPos).addScaledVector(this.surfNormal, 0.006);
+        this.contactShadow.quaternion.setFromUnitVectors(WORLD_UP, this.surfNormal);
+        this.contactShadow.scale.set(1.45 * S, 1, 2.2 * S);
+        csMat.opacity = 0.72 * (1 - this.flatten * 0.4);
+      } else {
+        const gh = ctx.env.groundHeight(bpz.x, bpz.z);
+        const airH = Math.max(0, bpz.y - this.R - gh);
+        const fadeH = clamp(1 - airH * 1.4, 0.06, 1);
+        this.contactShadow.position.set(bpz.x, gh + 0.006, bpz.z);
+        this.contactShadow.rotation.set(0, this.yaw, 0);
+        const spread = 1 + airH * 0.9;
+        this.contactShadow.scale.set(1.42 * S * spread, 1, (2.25 - retractK * 0.85) * S * spread);
+        csMat.opacity = 0.78 * fadeH * (this.alive ? 1 : 0.65);
+      }
+    } else {
+      this.contactShadow.visible = false;
+    }
+
     const lodN = cd2 > 45 * 45 ? 24 : cd2 > 24 * 24 ? 12 : 4;
     if (this.controlled || (nearSkin && (sK > 0.05 || this.squishT > 0 || this.retract > 0 || this.climbing || this.approachK > 0.02)) || this.normalTick % lodN === 0) {
       this.deformSkin(dt, t, sK);
@@ -2404,6 +2465,8 @@ export class Snail {
 
   dispose(ctx: Ctx) {
     ctx.scene.remove(this.root);
+    ctx.scene.remove(this.contactShadow);
+    (this.contactShadow.material as THREE.Material).dispose();
     this.trail.dispose(ctx.scene);
     this.clearFragments();
     if (this.inWorld) ctx.world.removeBody(this.body);

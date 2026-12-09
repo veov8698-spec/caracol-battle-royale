@@ -44,7 +44,8 @@ const FRAG: Record<Kind, { color: string; rough: string; bump: string; emis: str
       float sk_dr = smoothstep(0.68,0.88,sc_vn(sp0*78.0+vec3(2.0))) * smoothstep(0.35,0.65,sk_n2);
       diffuseColor.rgb *= (0.80+0.36*sk_n1) * (0.88+0.22*sk_w.x);
       diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(1.16,0.96,0.78), sk_muc*0.58);
-      diffuseColor.rgb *= mix(0.62, 1.0, smoothstep(0.0, 0.09, sp0.y));
+      diffuseColor.rgb *= mix(0.36, 1.0, smoothstep(-0.01, 0.085, sp0.y));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.56, smoothstep(0.18, 0.02, length(sp0 - uC)) * 0.65);
       diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(0.55,0.42,0.3), uDirt*smoothstep(0.35,0.7,sk_n2)*(1.0-smoothstep(0.0,0.14,sp0.y)));
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75, 0.88, 0.25), uHurt * 0.28);
     `,
@@ -84,7 +85,8 @@ const FRAG: Record<Kind, { color: string; rough: string; bump: string; emis: str
       float sh_band = smoothstep(0.0,0.22,fract(sh_ph))*(1.0-smoothstep(0.78,1.0,fract(sh_ph)));
       float sh_st = sin(sh_a*30.0 + sc_fbm(sq*11.0)*6.0)*0.5+0.5;
       float sh_n = sc_fbm(sq*34.0);
-      diffuseColor.rgb *= (0.70+0.42*sh_band)*(0.84+0.30*sh_st)*(0.78+0.44*sh_n);
+      float sh_ao = mix(0.38, 1.0, smoothstep(-0.16, 0.06, sq.y));
+      diffuseColor.rgb *= (0.64+0.46*sh_band)*(0.84+0.30*sh_st)*(0.78+0.44*sh_n) * sh_ao;
       diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*vec3(0.55,0.62,0.4), smoothstep(0.58,0.78,sc_vn(sq*8.0+vec3(5.0)))*0.45);
       float sh_cm = 0.0;
       if (uCrack > 0.001) {

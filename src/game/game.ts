@@ -89,9 +89,9 @@ export class Game {
   yaw = 0;
   pitch = 0.14;
   focus = new THREE.Vector3();
-  // Câmera próxima envolvente para caracol pequeno (~18 cm) abaixo das gramas gigantes!
-  camDist = 0.42;
-  shoulder = 0.078;
+  // Câmera próxima envolvente bem rente ao caracol pequeno (~18 cm) abaixo das gramas!
+  camDist = 0.31;
+  shoulder = 0.060;
   camRoll = 0;
   camSwayVelX = 0;
   camSwayVelY = 0;
@@ -630,7 +630,7 @@ export class Game {
     });
     this.on(window, "resize", () => this.resize());
     this.on(window, "wheel", (e: WheelEvent) => {
-      if (this.mouse.over) this.camDist = clamp(this.camDist + e.deltaY * 0.0009, 0.22, 1.6);
+      if (this.mouse.over) this.camDist = clamp(this.camDist + e.deltaY * 0.0008, 0.16, 1.35);
     });
   }
 
@@ -1309,13 +1309,13 @@ export class Game {
     this.focus.y += (fy - this.focus.y) * (1 - Math.exp(-7 * rawDt));
     this.focus.z += (fz - this.focus.z) * f;
 
-    // Câmera rente ao chão (~0.40m) + aproximação exata na luneta ao mirar!
-    const userZoomOffset = (this.camDist - 0.42) * 0.65;
-    const baseDist = ball ? 0.54 + userZoomOffset : 0.40 + userZoomOffset;
-    const adsDist = isOpticRifle ? 0.042 : 0.25;
-    const dist = baseDist * (1 - this.zoomK) + adsDist * this.zoomK + this.speedFx * 0.20;
+    // Câmera bem próxima (~0.29m) + aproximação exata na luneta ao mirar!
+    const userZoomOffset = (this.camDist - 0.31) * 0.65;
+    const baseDist = ball ? 0.42 + userZoomOffset : 0.29 + userZoomOffset;
+    const adsDist = isOpticRifle ? 0.032 : 0.20;
+    const dist = baseDist * (1 - this.zoomK) + adsDist * this.zoomK + this.speedFx * 0.16;
 
-    const targetShoulder = ball ? 0.045 : isOpticRifle ? 0.078 * (1 - this.zoomK) : 0.078 * (1 - this.zoomK * 0.15);
+    const targetShoulder = ball ? 0.036 : isOpticRifle ? 0.060 * (1 - this.zoomK) : 0.060 * (1 - this.zoomK * 0.15);
     this.shoulder += (targetShoulder - this.shoulder) * (1 - Math.exp(-10 * rawDt));
 
     const cp = Math.cos(this.pitch),
@@ -1374,7 +1374,7 @@ export class Game {
         pos = focus.clone().addScaledVector(toCam, use);
       }
     }
-    pos.y = Math.max(pos.y, this.env.groundHeight(pos.x, pos.z) + 0.042);
+    pos.y = Math.max(pos.y, this.env.groundHeight(pos.x, pos.z) + 0.032);
 
     // vibração / tremor
     const shake = this.shakeAmt * 0.035 + this.speedFx * 0.004;
