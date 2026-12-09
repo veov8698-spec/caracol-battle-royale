@@ -91,7 +91,7 @@ function loadTex(url: string, srgb: boolean): THREE.Texture {
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   _cache.set(key, t);
   return t;
@@ -228,7 +228,7 @@ export function waterNormalTexture(size = 256) {
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   t.needsUpdate = true;
   return t;
 }
@@ -237,7 +237,7 @@ export function waterNormalTexture(size = 256) {
 function canvasTex(c: HTMLCanvasElement) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
   t.generateMipmaps = true;
   t.minFilter = THREE.LinearMipmapLinearFilter;

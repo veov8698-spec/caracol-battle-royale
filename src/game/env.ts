@@ -172,23 +172,23 @@ export class Env {
     const interior = new THREE.MeshStandardMaterial({ color: 0x241a12, roughness: 1, side: THREE.BackSide, emissive: 0x3a2008, emissiveIntensity: 0.5 });
 
     const fenceWood = (set: TX.PBRSet, name: string, along: 0 | 1 | 2) => {
-      const m = pbrMaterial(name, "madeira", set, 0.9, { normalScale: 1.2, viewDist: 3 });
-      patchMaterial(m, { boxUV: { metersPerTile: 0.9, along }, weather: { mossH: 0.25, mossUp: 0.0, damp: 0.5, stain: 0.0, instanceBase: true, mossAmount: -0.2 } });
+      const m = pbrMaterial(name, "madeira", set, 0.65, { normalScale: 1.3, viewDist: 2.5 });
+      patchMaterial(m, { boxUV: { metersPerTile: 0.65, along }, weather: { mossH: 0.25, mossUp: 0.0, damp: 0.5, stain: 0.0, instanceBase: true, mossAmount: -0.2 } });
       return m;
     };
     const fenceY = fenceWood(wood1, "cerca-poste", 1);
     const fenceX = fenceWood(wood1, "cerca-travessa", 0);
 
     const barkMat = (set: TX.PBRSet, name: string, mpt: number, moss = 0.12) => {
-      const m = pbrMaterial(name, "casca", set, mpt, { normalScale: 1.3, vertexColors: true, viewDist: 3 });
+      const m = pbrMaterial(name, "casca", set, mpt, { normalScale: 1.4, vertexColors: true, viewDist: 2.5 });
       patchMaterial(m, { weather: { mossH: 1.4, mossUp: 0.05, damp: 0.5, stain: 0, instanceBase: true, mossAmount: moss } });
       return m;
     };
     const bark = {
-      oak: barkMat(barkOak, "casca-carvalho", 1.4),
-      pine: barkMat(barkPine, "casca-pinheiro", 1.6, 0.05),
-      birch: barkMat(barkBirch, "casca-betula", 1.4, 0.0),
-      ancient: barkMat(barkAncient, "casca-ancestral", 1.8, 0.25),
+      oak: barkMat(barkOak, "casca-carvalho", 0.85),
+      pine: barkMat(barkPine, "casca-pinheiro", 0.95, 0.05),
+      birch: barkMat(barkBirch, "casca-betula", 0.85, 0.0),
+      ancient: barkMat(barkAncient, "casca-ancestral", 1.05, 0.25),
     };
 
     const foliage = {
@@ -204,9 +204,9 @@ export class Env {
 
     const farMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
     const rockMat = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0 });
-    patchMaterial(rockMat, { triplanar: { tex: rockT.map, metersPerTile: 2.2, bump: 0.8 }, weather: { mossH: 0.5, mossUp: 0.75, damp: 0.5, stain: 0, instanceBase: true, wet: true, mossAmount: 0.0 } });
+    patchMaterial(rockMat, { triplanar: { tex: rockT.map, metersPerTile: 1.15, bump: 1.15 }, weather: { mossH: 0.5, mossUp: 0.75, damp: 0.5, stain: 0, instanceBase: true, wet: true, mossAmount: 0.0 } });
 
-    const soilMat = pbrMaterial("terra-arada", "terra", tilledT, 1.6, { normalScale: 1.4, vertexColors: true, viewDist: 2.5 });
+    const soilMat = pbrMaterial("terra-arada", "terra", tilledT, 0.85, { normalScale: 1.5, vertexColors: true, viewDist: 2.0 });
     const forestT = TX.forestFloorTexture();
     const mossT = TX.mossTexture();
     const terrMat = terrainMaterial({ grass: grassT, dirt: dirtT, mud: mudT, pebble: pebbleT, rock: rockT, forest: forestT }, this.stampTex, STAMP_ORIGIN, STAMP_SIZE);

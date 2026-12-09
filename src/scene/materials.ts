@@ -261,10 +261,12 @@ export function terrainMaterial(
         "#include <map_fragment>",
         `
         vec2 p = vWPos.xz;
-        vec4 g = vSplat.x > 0.015 ? aT(tGrass, p, 0.5) : vec4(0.0, 0.0, 0.0, 0.5);
-        vec4 d = vSplat.y > 0.015 ? texture2D(tDirt, p * 0.4) : vec4(0.0, 0.0, 0.0, 0.5);
-        vec4 mu = vSplat.z > 0.015 ? texture2D(tMud, p * 0.4) : vec4(0.0, 0.0, 0.0, 0.5);
-        vec4 pb = vSplat.w > 0.015 ? texture2D(tPebble, p * 0.62) : vec4(0.0, 0.0, 0.0, 0.5);
+        float viewD = length(vViewPosition);
+        float nearD = 1.0 - smoothstep(1.2, 9.5, viewD);
+        vec4 g = vSplat.x > 0.015 ? aT(tGrass, p, 0.85) : vec4(0.0, 0.0, 0.0, 0.5);
+        vec4 d = vSplat.y > 0.015 ? texture2D(tDirt, p * 0.95) : vec4(0.0, 0.0, 0.0, 0.5);
+        vec4 mu = vSplat.z > 0.015 ? texture2D(tMud, p * 0.90) : vec4(0.0, 0.0, 0.0, 0.5);
+        vec4 pb = vSplat.w > 0.015 ? texture2D(tPebble, p * 1.35) : vec4(0.0, 0.0, 0.0, 0.5);
         vec4 hh = vSplat*1.25 + vec4(g.a, d.a, mu.a, pb.a)*0.5;
         float mx = max(max(hh.x,hh.y), max(hh.z,hh.w));
         vec4 w = max(hh - (mx - 0.3), 0.0); w /= max(w.x+w.y+w.z+w.w, 1e-5);
@@ -273,7 +275,7 @@ export function terrainMaterial(
         // chão de floresta (ambientCG): folhas, musgo e raízes — só amostra na mata!
         float fW = 0.0;
         if (vForest > 0.02) {
-          vec4 fl = aT(tForest, p, 0.45);
+          vec4 fl = aT(tForest, p, 0.92);
           fW = clamp(vForest * 1.15 - w.z * 0.7 - w.w * 0.6 + (fl.a - 0.5) * 0.35, 0.0, 1.0);
           fW = smoothstep(0.12, 0.8, fW);
           col = mix(col, fl.rgb * 0.92, fW); gH = mix(gH, fl.a, fW);
@@ -282,9 +284,19 @@ export function terrainMaterial(
         float rockW = smoothstep(0.80, 0.58, vWN.y);
         if (rockW > 0.01) {
           vec3 tw = pow(abs(vWN), vec3(4.0)); tw /= max(tw.x+tw.y+tw.z, 1e-5);
-          vec4 rx = texture2D(tRock, vWPos.zy*0.33), ry = texture2D(tRock, vWPos.xz*0.31+0.3), rz = texture2D(tRock, vWPos.xy*0.35+0.6);
+          vec4 rx = texture2D(tRock, vWPos.zy*0.72), ry = texture2D(tRock, vWPos.xz*0.68+0.3), rz = texture2D(tRock, vWPos.xy*0.76+0.6);
           vec4 rk = rx*tw.x + ry*tw.y + rz*tw.z;
           col = mix(col, rk.rgb, rockW); gH = mix(gH, rk.a, rockW);
+        }
+        // Micro-detalhe de alta frequência para escala de caracol (~14 cm) próximo à câmera
+        if (nearD > 0.01) {
+          vec2 mp = mat2(0.82, -0.57, 0.57, 0.82) * p;
+          vec4 det = fW > 0.45 ? texture2D(tForest, mp * 3.6) : (w.w > 0.35 ? texture2D(tPebble, mp * 4.4) : texture2D(tDirt, mp * 4.2));
+          float grain = texture2D(tNoise, p * 5.8).r * 0.6 + texture2D(tNoise, p * 19.5).g * 0.4 - 0.5;
+          float detLum = dot(det.rgb, vec3(0.3, 0.59, 0.11));
+          float relief = (det.a - 0.5) * 0.65 + (detLum - 0.45) * 0.35 + grain * 0.28;
+          col *= clamp(1.0 + relief * nearD * 0.55, 0.68, 1.34);
+          gH = clamp(gH + relief * nearD * 0.42, 0.0, 1.0);
         }
         // variação macro (evita repetição)
         float mac = texture2D(tNoise, p*0.0125).g;
@@ -318,7 +330,7 @@ export function terrainMaterial(
       .replace(
         "#include <normal_fragment_begin>",
         `#include <normal_fragment_begin>
-         normal = gPerturb(-vViewPosition, normal, vec2(dFdx(gH), dFdy(gH)) * 0.55);`
+         normal = gPerturb(-vViewPosition, normal, vec2(dFdx(gH), dFdy(gH)) * mix(0.55, 1.35, nearD));`
       );
   };
   return m;
