@@ -127,6 +127,7 @@ export function buildNearTerrain(seg = 192) {
   const splat = new Float32Array(n * 4);
   const tint = new Float32Array(n);
   const forestW = new Float32Array(n);
+  const ao = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
     const y = H(x, z);
@@ -167,10 +168,20 @@ export function buildNearTerrain(seg = 192) {
     splat[i * 4 + 3] = pebble / sum;
     tint[i] = fbm(x * 0.05, z * 0.05, 3, 9);
     forestW[i] = clamp(fo * 1.15 + smoothstep(0.55, 0.9, fo) * 0.2);
+    // Oclusão ambiental sob árvores/mata e ao redor/varanda da casa
+    let occ = 1 - fo * 0.52;
+    const hdx = Math.max(0, Math.abs(x - HOUSE.x) - 4.7);
+    const hdz = Math.max(0, Math.abs(z - HOUSE.z) - 3.3);
+    const hd = Math.hypot(hdx, hdz);
+    occ = Math.min(occ, 0.35 + 0.65 * smoothstep(0.0, 2.2, hd));
+    // sombra extra embaixo da varanda frontal
+    if (Math.abs(x - HOUSE.x) < 4.5 && z > HOUSE.z + 2.4 && z < HOUSE.z + 5.3) occ = Math.min(occ, 0.42);
+    ao[i] = clamp(occ, 0.32, 1.0);
   }
   g.setAttribute("aSplat", new THREE.BufferAttribute(splat, 4));
   g.setAttribute("aTint", new THREE.BufferAttribute(tint, 1));
   g.setAttribute("aForest", new THREE.BufferAttribute(forestW, 1));
+  g.setAttribute("aAO", new THREE.BufferAttribute(ao, 1));
   g.computeVertexNormals();
   // normais analíticas mais suaves
   const nor = g.attributes.normal as THREE.BufferAttribute;
@@ -189,7 +200,7 @@ function normalAtCheap(x: number, z: number) {
 
 export const FAR_SIZE = 1500;
 export const FAR_HOLE = 66;
-export function buildFarTerrain(seg = 160) {
+export function buildFarTerrain(seg = 224) {
   const step = FAR_SIZE / seg;
   const verts: number[] = [], cols: number[] = [], idx: number[] = [];
   const grid = seg + 1;

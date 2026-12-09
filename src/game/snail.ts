@@ -8,7 +8,7 @@ import { Env, CLIMB_LIMIT_R, SUN_DIR } from "./env";
 import { hud, settings } from "./store";
 import { sfx } from "./audio";
 
-export const S = 0.14; // micro-caracóis (~14 cm de comprimento!) — o mapa parece gigante e você se esconde sob as gramas!
+export const S = 0.18; // caracóis pequenos (~18 cm): mapa gigante e alta nitidez sem ruído!
 const sm = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -896,10 +896,14 @@ export class Snail {
     this.flashT = 0.06;
     this.burst++;
     const w = this.weapon;
-    w.muzzle.updateWorldMatrix(true, false);
-    const mp = _v.setFromMatrixPosition(w.muzzle.matrixWorld).clone();
-    const quat = _q.setFromRotationMatrix(w.muzzle.matrixWorld);
-    const muzzleFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(quat);
+    if (!this.onWall) {
+      this.root.position.set(this.body.position.x, this.body.position.y - this.R, this.body.position.z);
+    }
+    this.animateWeapon(0, ctx, null, aimPoint);
+    this.root.updateMatrixWorld(true);
+    const mp = w.muzzle.getWorldPosition(new THREE.Vector3());
+    const quat = w.muzzle.getWorldQuaternion(_q);
+    const muzzleFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(quat).normalize();
 
     let baseDir = muzzleFwd;
     if (aimPoint) {
@@ -913,29 +917,29 @@ export class Snail {
     const distCam = ctx.camera.position.distanceTo(mp);
     w.flash.visible = true;
     w.flash.rotation.z = Math.random() * 6;
-    w.flash.scale.setScalar(spec.pellets > 1 ? 1.0 : this.wtype === "sniper" ? 1.15 : 0.8);
+    w.flash.scale.setScalar(spec.pellets > 1 ? 0.9 : this.wtype === "sniper" ? 1.05 : 0.72);
     if (distCam < 28 || this === ctx.player) {
-      ctx.fx.flash(mp, 6 * spec.vol);
-      ctx.fx.flashGlow(mp, 0.14 * spec.vol);
-      const puffN = this.wtype === "sniper" || spec.pellets > 1 ? 3 : 1;
+      ctx.fx.flash(mp, 5 * spec.vol);
+      ctx.fx.flashGlow(mp, 0.09 * spec.vol);
+      const puffN = this.wtype === "sniper" || spec.pellets > 1 ? 2 : 1;
       for (let i = 0; i < puffN; i++) {
         ctx.fx.puff(
           mp,
           _v2
             .copy(baseDir)
-            .multiplyScalar(0.75 + Math.random() * 0.7)
-            .add(_v3.set((Math.random() - 0.5) * 0.14, 0.09 + Math.random() * 0.14, (Math.random() - 0.5) * 0.14)),
-          0.022,
-          2.6,
+            .multiplyScalar(0.55 + Math.random() * 0.55)
+            .add(_v3.set((Math.random() - 0.5) * 0.1, 0.06 + Math.random() * 0.1, (Math.random() - 0.5) * 0.1)),
+          0.015,
+          2.2,
           0xc8c7bc,
-          0.2,
-          0.75 + Math.random() * 0.4,
-          1.1,
-          -0.1
+          0.18,
+          0.65 + Math.random() * 0.35,
+          1.2,
+          -0.08
         );
       }
       if (this.wtype === "sniper" || this.wtype === "shotgun") {
-        ctx.fx.impactRing(mp, baseDir, 0xffd288, this.wtype === "sniper" ? 0.09 : 0.07, 0.09);
+        ctx.fx.impactRing(mp, baseDir, 0xffd288, this.wtype === "sniper" ? 0.06 : 0.05, 0.08);
       }
     }
 
@@ -954,16 +958,16 @@ export class Snail {
       d.normalize();
       const hit = ctx.raycast(mp, d, this, 150);
       const end = hit ? hit.point : mp.clone().addScaledVector(d, 120);
-      ctx.fx.tracer(mp, end, spec.tracerSpeed, spec.pellets > 1 ? 0.65 : this.wtype === "sniper" ? 1.5 : 1.1, spec.pellets > 1 ? 0.0025 : this.wtype === "sniper" ? 0.0045 : 0.0035);
+      ctx.fx.tracer(mp, end, spec.tracerSpeed, spec.pellets > 1 ? 0.24 : this.wtype === "sniper" ? 0.52 : 0.38, spec.pellets > 1 ? 0.0014 : this.wtype === "sniper" ? 0.0024 : 0.0018);
       if (hit) this.applyHit(ctx, hit, d, spec, isAiming);
     }
 
     if (this === ctx.player || distCam < 16) {
       const eject = () => {
-        w.eject.updateWorldMatrix(true, false);
-        const ep = _v.setFromMatrixPosition(w.eject.matrixWorld).clone();
-        const eq = _q2.setFromRotationMatrix(w.eject.matrixWorld);
-        const vel = new THREE.Vector3(1.1 + Math.random() * 0.8, 1.1 + Math.random() * 0.8, -(0.6 + Math.random() * 0.8)).applyQuaternion(eq);
+        this.root.updateMatrixWorld(true);
+        const ep = w.eject.getWorldPosition(new THREE.Vector3());
+        const eq = w.eject.getWorldQuaternion(_q2);
+        const vel = new THREE.Vector3(0.62 + Math.random() * 0.42, 0.65 + Math.random() * 0.42, -(0.22 + Math.random() * 0.3)).applyQuaternion(eq);
         ctx.fx.casing(ep, vel, spec.casing);
       };
       if (this.wtype === "shotgun") {
@@ -1112,10 +1116,10 @@ export class Snail {
     const fwd = this.surfFwd;
 
     // 2) Sondagem de ANTECIPAÇÃO antes de encostar na árvore/tronco/pedra/parede (escala ~14 cm)
-    const chest = _v.copy(bp).addScaledVector(fwd, 0.035).addScaledVector(up, -this.R * 0.22);
-    const fwdHit = ctx.raycastEnv(chest, fwd, 0.24);
+    const chest = _v.copy(bp).addScaledVector(fwd, 0.045).addScaledVector(up, -this.R * 0.22);
+    const fwdHit = ctx.raycastEnv(chest, fwd, 0.30);
     const highDir = _v2.copy(fwd).addScaledVector(up, 0.36).normalize();
-    const highHit = ctx.raycastEnv(chest, highDir, 0.27);
+    const highHit = ctx.raycastEnv(chest, highDir, 0.34);
     const aheadHit = fwdHit && fwdHit.kind !== "ground" ? fwdHit : highHit && highHit.kind !== "ground" ? highHit : null;
 
     // Quanto o caracol está se aproximando de uma superfície mais alta / parede / árvore
@@ -1123,7 +1127,7 @@ export class Snail {
     if (aheadHit && this.wallDetachCd <= 0 && this.retract < 0.08) {
       const sameWall = aheadHit.normal.dot(up) > 0.85;
       if (!sameWall) {
-        const prox = clamp(1 - (aheadHit.dist - 0.03) / 0.19, 0, 1);
+        const prox = clamp(1 - (aheadHit.dist - 0.035) / 0.24, 0, 1);
         const pushing = moving ? 1.0 : 0.45;
         targetApproach = prox * pushing;
       }
@@ -1131,12 +1135,12 @@ export class Snail {
     this.approachK += (targetApproach - this.approachK) * (1 - Math.exp(-7.5 * dt));
 
     // 3) Transição suave de aderência (para subir troncos, pedras, caixotes e árvores!)
-    const bellyOrig = _v.copy(bp).addScaledVector(up, 0.11);
+    const bellyOrig = _v.copy(bp).addScaledVector(up, 0.14);
     const downDir = _v2.copy(up).negate();
-    const bellyHit = ctx.raycastEnv(bellyOrig, downDir, 0.45);
+    const bellyHit = ctx.raycastEnv(bellyOrig, downDir, 0.56);
 
     const pushingForward = moving && (this.onWall ? (input ? input.mz > 0.1 || Math.abs(input.mx) > 0.1 : true) : Math.sin(this.yaw) * dirx + Math.cos(this.yaw) * dirz > 0.15);
-    if (aheadHit && aheadHit.dist < 0.22 && pushingForward && this.wallDetachCd <= 0 && this.retract < 0.08 && bp.y < 8.5) {
+    if (aheadHit && aheadHit.dist < 0.28 && pushingForward && this.wallDetachCd <= 0 && this.retract < 0.08 && bp.y < 8.5) {
       if (aheadHit.normal.y > -0.18 && aheadHit.normal.dot(up) < 0.88) {
         this.surfTargetNormal.copy(aheadHit.normal).normalize();
         this.surfPos.copy(aheadHit.point);
@@ -1252,8 +1256,8 @@ export class Snail {
       for (let i = 0; i < SPINE_N; i++) {
         const u = i / (SPINE_N - 1);
         const zOff = zMin + (zMax - zMin) * u;
-        const pSample = _v.copy(rootPos).addScaledVector(fwd, zOff).addScaledVector(this.surfNormal, 0.11);
-        const sh = ctx.raycastEnv(pSample, rayNegN, 0.28);
+        const pSample = _v.copy(rootPos).addScaledVector(fwd, zOff).addScaledVector(this.surfNormal, 0.14);
+        const sh = ctx.raycastEnv(pSample, rayNegN, 0.34);
         let rawH = 0;
         if (sh) {
           const dx = sh.point.x - rootPos.x;
@@ -1407,8 +1411,8 @@ export class Snail {
         this.updateSurfaceClimb(dt, ctx, input, moving, dirx, dirz);
       }
 
-      // ---- 2) Movimento horizontal e curvas naturais (escala ~14 cm) ----
-      let maxV = 1.05 * settings.speed * terrainSpeed * (aiming ? 0.65 : 1) * (this.climbing ? 0.88 : 1);
+      // ---- 2) Movimento horizontal e curvas naturais (escala ~18 cm) ----
+      let maxV = 1.15 * settings.speed * terrainSpeed * (aiming ? 0.65 : 1) * (this.climbing ? 0.88 : 1);
       if (this.dash > 0) maxV *= 2.6;
 
       let targetHeading = this.heading;
@@ -2098,7 +2102,7 @@ export class Snail {
     const fold = sm(0.25, 0.8, this.retract);
     let target: THREE.Vector3 | null = aimPoint;
     if (!target && this.alive && this.mode === "walk" && ctx.player && ctx.player !== this && ctx.player.alive) {
-      target = _v3.set(ctx.player.body.position.x, ctx.player.body.position.y + 0.08, ctx.player.body.position.z);
+      target = _v3.set(ctx.player.body.position.x, ctx.player.body.position.y + 0.10, ctx.player.body.position.z);
     }
     m.root.updateWorldMatrix(true, false);
     let yawT = this.aimYaw,

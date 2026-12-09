@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { mulberry32, rr, fbm, fbm3, smoothstep, clamp } from "./noise";
-import { H, normalAt, forestness, pathDist, streamZ, streamHalfW, waterY } from "./terrain";
-import { inHouse, inGarden, register } from "./layout";
+import { H, normalAt, forestness, pathDist, streamZ, streamHalfW, waterY, HOUSE } from "./terrain";
+import { inHouse, inGarden, register, REGISTRY } from "./layout";
 import { GeoBuilder } from "./geo";
 import { grassMaterial } from "./materials";
 
@@ -20,7 +20,7 @@ export function tuftGeometry(seed: number, blades = 11) {
     const base = dir.clone().multiplyScalar(off);
     const h = rr(rng, 0.56, 1.08);
     const lean = rr(rng, 0.05, 0.36);
-    const w = rr(rng, 0.009, 0.0155);
+    const w = rr(rng, 0.011, 0.0175);
     const nrm = dir.clone().multiplyScalar(0.3).add(new THREE.Vector3(0, 0.9, 0)).normalize();
     const p = (t: number) => base.clone().addScaledVector(dir, lean * t * t * h).add(new THREE.Vector3(0, h * t, 0));
     const col = (k: number): [number, number, number] => [k, k, k * 0.92];
@@ -37,12 +37,13 @@ export function tuftGeometry(seed: number, blades = 11) {
   return b.build();
 }
 
-export function createGrass(count = 11500) {
+export function createGrass(count = 8000) {
   const rng = mulberry32(777);
   const geo = [tuftGeometry(1), tuftGeometry(2), tuftGeometry(3)];
   const mat = grassMaterial();
   const GRID = 4;
   const buckets: { m: THREE.Matrix4; c: THREE.Color }[][] = Array.from({ length: GRID * GRID }, () => []);
+  const shadeRegs = REGISTRY.filter((r) => r.scale.x > 0.001 && (r.type === "tree" || r.type === "shrub" || r.type === "rock"));
   const dummy = new THREE.Object3D();
   let placed = 0;
   let tries = 0;
@@ -61,14 +62,21 @@ export function createGrass(count = 11500) {
     if (rng() > dens) continue;
     const y = H(x, z);
     const hMul = 0.45 + 0.62 * Math.pow(fbm(x * 0.045 + 3, z * 0.045, 3, 14), 1.35) * 1.45 + (ds < 6 ? 0.24 : 0) + (fo > 0.3 ? 0.12 : 0);
-    const sx = rr(rng, 1.55, 2.65);
+    const sx = rr(rng, 1.6, 2.7);
     dummy.position.set(x, y - 0.03, z);
     dummy.rotation.set((rng() - 0.5) * 0.15, rng() * 6.28, (rng() - 0.5) * 0.15);
-    // Grama mais alta que os caracóis (~45–90 cm)
     dummy.scale.set(sx, clamp(hMul * rr(rng, 0.64, 1.22), 0.36, 1.24), sx);
     dummy.updateMatrix();
     const dry = smoothstep(0.55, 0.8, fbm(x * 0.06, z * 0.06, 3, 15));
-    const col = srgb(0.22 + rng() * 0.09 + dry * 0.2, 0.32 + rng() * 0.09, 0.07 + rng() * 0.04).multiplyScalar(1.1 + rng() * 0.5);
+    let shadeAO = 1 - fo * 0.38;
+    for (const r of shadeRegs) {
+      const cr = r.type === "tree" ? (r.meta?.crownR ?? 3.0) : r.r + 0.8;
+      const d = Math.hypot(x - r.x, z - r.z);
+      if (d < cr * 1.15) shadeAO = Math.min(shadeAO, 0.44 + 0.56 * smoothstep(cr * 0.2, cr * 1.15, d));
+    }
+    const hd = Math.hypot(Math.max(0, Math.abs(x - HOUSE.x) - 4.7), Math.max(0, Math.abs(z - HOUSE.z) - 3.3));
+    if (hd < 2.6) shadeAO = Math.min(shadeAO, 0.48 + 0.52 * smoothstep(0.0, 2.6, hd));
+    const col = srgb(0.20 + rng() * 0.08 + dry * 0.18, 0.30 + rng() * 0.08, 0.07 + rng() * 0.03).multiplyScalar((0.96 + rng() * 0.36) * shadeAO);
     const cx = clamp(Math.floor(((x + 50) / 104) * GRID), 0, GRID - 1);
     const cz = clamp(Math.floor(((z + 24) / 78) * GRID), 0, GRID - 1);
     buckets[cz * GRID + cx].push({ m: dummy.matrix.clone(), c: col });
@@ -86,7 +94,7 @@ export function createGrass(count = 11500) {
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
     im.computeBoundingSphere();
     if (im.boundingSphere) im.boundingSphere.radius += 1.6;
-    im.receiveShadow = false;
+    im.receiveShadow = true;
     im.castShadow = false;
     im.frustumCulled = true;
     im.name = "grama";

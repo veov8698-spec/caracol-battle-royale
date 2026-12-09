@@ -73,7 +73,7 @@ type SnailBar = {
 export class Game {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(62, 1, 0.015, 1600);
+  camera = new THREE.PerspectiveCamera(62, 1, 0.035, 1400);
   world = new CANNON.World();
   env!: Env;
   fx!: FX;
@@ -89,9 +89,9 @@ export class Game {
   yaw = 0;
   pitch = 0.14;
   focus = new THREE.Vector3();
-  // Câmera próxima envolvente para micro-caracol (~14 cm) abaixo das gramas gigantes!
-  camDist = 0.34;
-  shoulder = 0.062;
+  // Câmera próxima envolvente para caracol pequeno (~18 cm) abaixo das gramas gigantes!
+  camDist = 0.42;
+  shoulder = 0.078;
   camRoll = 0;
   camSwayVelX = 0;
   camSwayVelY = 0;
@@ -226,10 +226,10 @@ export class Game {
       hurtFlash: (a) => (self.hurtAmt = Math.max(self.hurtAmt, a)),
     };
 
-    // ---- 20 micro-caracóis (~14 cm) espalhados pelo mapa gigante (campo, horta, riacho e mata) ----
-    this.frogs = new Frogs(this.scene, this.env, 16);
+    // ---- 14 caracóis (~18 cm) espalhados pelo mapa gigante (campo, horta, riacho e mata) ----
+    this.frogs = new Frogs(this.scene, this.env, 10);
     const WEAPONS: WeaponType[] = ["assault", "shotgun", "mg", "sniper"];
-    const spawns = this.pickSpawns(20);
+    const spawns = this.pickSpawns(14);
     spawns.forEach((pos, i) => {
       const hue = (i * 0.137) % 1;
       const tint = i === 0 ? new THREE.Color(1, 1, 1) : new THREE.Color().setHSL(hue, 0.18, 0.62).multiplyScalar(1.5);
@@ -249,7 +249,7 @@ export class Game {
     this.player.controlled = true;
     this.ctx.player = this.player;
     this.yaw = this.player.yaw - Math.PI;
-    this.focus.set(this.player.body.position.x, this.player.body.position.y + 0.08, this.player.body.position.z);
+    this.focus.set(this.player.body.position.x, this.player.body.position.y + 0.10, this.player.body.position.z);
     this.rebuildRayList();
     this.buildBars();
 
@@ -453,20 +453,20 @@ export class Game {
     }
   }
 
-  // ---------- qualidade adaptativa (nítida sempre — sem resolução pixelada nem perda de luneta!) ----------
+  // ---------- qualidade adaptativa (sombras SEMPRE ativas + nitidez garantida em todos os níveis!) ----------
   setQuality(level: number) {
     this.qualityLevel = level;
     hud.quality = level;
     const dpr = window.devicePixelRatio || 1;
-    const pr = [0.88, 1.0, 1.0, Math.min(dpr, 1.2)][level];
+    const pr = [0.92, 1.0, 1.0, Math.min(dpr, 1.2)][level];
     this.renderer.setPixelRatio(Math.min(dpr, pr));
     const cw = this.container.clientWidth || window.innerWidth;
     const ch = this.container.clientHeight || window.innerHeight;
     this.renderer.setSize(cw, ch);
     this.post.setSize(cw, ch);
     settings.post = level >= 3;
-    this.env.sun.castShadow = level >= 1;
-    const smSize = level >= 3 ? 2048 : 1024;
+    this.env.sun.castShadow = true;
+    const smSize = level >= 3 ? 2048 : level >= 2 ? 1536 : 1024;
     if (this.env.sun.shadow.mapSize.x !== smSize) {
       this.env.sun.shadow.mapSize.set(smSize, smSize);
       this.env.sun.shadow.map?.dispose();
@@ -630,7 +630,7 @@ export class Game {
     });
     this.on(window, "resize", () => this.resize());
     this.on(window, "wheel", (e: WheelEvent) => {
-      if (this.mouse.over) this.camDist = clamp(this.camDist + e.deltaY * 0.0008, 0.18, 1.4);
+      if (this.mouse.over) this.camDist = clamp(this.camDist + e.deltaY * 0.0009, 0.22, 1.6);
     });
   }
 
@@ -991,7 +991,7 @@ export class Game {
       if (b.lagPct < pct) b.lagPct = pct;
       b.hitFlash = Math.max(0, b.hitFlash - dt * 3.8);
 
-      v.set(s.body.position.x, s.body.position.y + 0.16, s.body.position.z);
+      v.set(s.body.position.x, s.body.position.y + 0.20, s.body.position.z);
       const d = v.distanceTo(this.camera.position);
       v.project(this.camera);
       if (v.z > 1 || v.z < -1 || d > 22 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1) {
@@ -1300,22 +1300,22 @@ export class Game {
     cam.fov = this.fov;
     cam.updateProjectionMatrix();
 
-    // Foco bem próximo sobre o micro-caracol (~14 cm) abaixo das gramas gigantes!
+    // Foco bem próximo sobre o caracol pequeno (~18 cm) abaixo das gramas gigantes!
     const fx = pl.body.position.x,
       fz = pl.body.position.z;
-    const fy = pl.body.position.y + (ball ? 0.035 : 0.048);
+    const fy = pl.body.position.y + (ball ? 0.045 : 0.06);
     const f = 1 - Math.exp(-(ball ? 8 : 10) * rawDt);
     this.focus.x += (fx - this.focus.x) * f;
     this.focus.y += (fy - this.focus.y) * (1 - Math.exp(-7 * rawDt));
     this.focus.z += (fz - this.focus.z) * f;
 
-    // Câmera rente ao chão (~0.32m) + aproximação exata na luneta ao mirar!
-    const userZoomOffset = (this.camDist - 0.34) * 0.65;
-    const baseDist = ball ? 0.44 + userZoomOffset : 0.32 + userZoomOffset;
-    const adsDist = isOpticRifle ? 0.032 : 0.20;
-    const dist = baseDist * (1 - this.zoomK) + adsDist * this.zoomK + this.speedFx * 0.18;
+    // Câmera rente ao chão (~0.40m) + aproximação exata na luneta ao mirar!
+    const userZoomOffset = (this.camDist - 0.42) * 0.65;
+    const baseDist = ball ? 0.54 + userZoomOffset : 0.40 + userZoomOffset;
+    const adsDist = isOpticRifle ? 0.042 : 0.25;
+    const dist = baseDist * (1 - this.zoomK) + adsDist * this.zoomK + this.speedFx * 0.20;
 
-    const targetShoulder = ball ? 0.035 : isOpticRifle ? 0.062 * (1 - this.zoomK) : 0.062 * (1 - this.zoomK * 0.15);
+    const targetShoulder = ball ? 0.045 : isOpticRifle ? 0.078 * (1 - this.zoomK) : 0.078 * (1 - this.zoomK * 0.15);
     this.shoulder += (targetShoulder - this.shoulder) * (1 - Math.exp(-10 * rawDt));
 
     const cp = Math.cos(this.pitch),
@@ -1345,8 +1345,8 @@ export class Game {
     // Altura do foco: durante ADS com rifle óptico, posiciona a altura exatamente na linha da luneta acima do casco,
     // deixando as anteninhas do caracol visíveis na frente/baixo levemente desfocadas!
     const focus = this.focus.clone();
-    focus.y += (ball ? 0.022 : 0.032) * (1 - this.zoomK) + (isOpticRifle ? 0.052 : 0.038) * this.zoomK;
-    if (pl.onWall) focus.addScaledVector(pl.surfNormal, 0.045);
+    focus.y += (ball ? 0.028 : 0.04) * (1 - this.zoomK) + (isOpticRifle ? 0.068 : 0.048) * this.zoomK;
+    if (pl.onWall) focus.addScaledVector(pl.surfNormal, 0.055);
     const desired = focus
       .clone()
       .addScaledVector(fwd, -dist)
@@ -1361,20 +1361,20 @@ export class Game {
       if (len > 0.03) {
         toCam.divideScalar(len);
         this.raycaster.set(focus, toCam);
-        this.raycaster.far = len + 0.12;
-        this.raycaster.near = 0.015;
+        this.raycaster.far = len + 0.14;
+        this.raycaster.near = 0.035;
         this.raycaster.layers.set(1);
         const hits = this.raycaster.intersectObjects(this.env.props, false);
         let use = len;
         for (const h of hits) {
           if (h.object.userData.kind === "ground") continue;
-          use = Math.max(0.08, h.distance - 0.04);
+          use = Math.max(0.10, h.distance - 0.05);
           break;
         }
         pos = focus.clone().addScaledVector(toCam, use);
       }
     }
-    pos.y = Math.max(pos.y, this.env.groundHeight(pos.x, pos.z) + 0.032);
+    pos.y = Math.max(pos.y, this.env.groundHeight(pos.x, pos.z) + 0.042);
 
     // vibração / tremor
     const shake = this.shakeAmt * 0.035 + this.speedFx * 0.004;

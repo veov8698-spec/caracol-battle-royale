@@ -267,13 +267,13 @@ export class FX {
     for (let i = 0; i < this.nDrop; i++) this.drops.setMatrixAt(i, _m);
     this.group.add(this.drops);
 
-    const kg = new THREE.CylinderGeometry(0.012, 0.012, 0.07, 8);
+    const kg = new THREE.CylinderGeometry(0.0045, 0.0045, 0.024, 7);
     const km = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.94 });
     this.casings = new THREE.InstancedMesh(kg, km, this.nCas);
     this.casings.frustumCulled = false;
     this.casings.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.nCas * 3), 3);
     for (let i = 0; i < this.nCas; i++) this.casings.setMatrixAt(i, _m);
-    this.casings.castShadow = true;
+    this.casings.castShadow = false;
     this.group.add(this.casings);
 
     const tg = new THREE.BoxGeometry(1, 1, 1);
@@ -440,7 +440,7 @@ export class FX {
     this.kSpin[i * 3 + 1] = (Math.random() - 0.5) * 40;
     this.kSpin[i * 3 + 2] = (Math.random() - 0.5) * 40;
     this.kLife[i] = 7;
-    this.kScale[i] = kind === "shell" ? 1.45 : kind === "small" ? 0.72 : 1;
+    this.kScale[i] = kind === "shell" ? 0.72 : kind === "small" ? 0.42 : 0.55;
     this.kRest[i] = 0;
     this.casings.setColorAt(i, kind === "shell" ? _col.setRGB(0.62, 0.08, 0.05) : _col.setRGB(0.88, 0.65, 0.26));
     this.casings.instanceColor!.needsUpdate = true;
@@ -603,7 +603,7 @@ export class FX {
         this.kRot[i * 3] += this.kSpin[i * 3] * dt;
         this.kRot[i * 3 + 1] += this.kSpin[i * 3 + 1] * dt;
         this.kRot[i * 3 + 2] += this.kSpin[i * 3 + 2] * dt;
-        const gy = this.groundH(this.kPos[i * 3], this.kPos[i * 3 + 2]) + 0.012 * this.kScale[i];
+        const gy = this.groundH(this.kPos[i * 3], this.kPos[i * 3 + 2]) + 0.004 * this.kScale[i];
         if (this.kPos[i * 3 + 1] < gy) {
           this.kPos[i * 3 + 1] = gy;
           if (this.kVel[i * 3 + 1] < -1.2 && Math.random() < 0.5) this.onCasingLand();
@@ -615,7 +615,7 @@ export class FX {
             this.kRest[i] = 1;
             this.kRot[i * 3] = Math.PI / 2;
             this.kRot[i * 3 + 2] = Math.random() * 6;
-            this.kPos[i * 3 + 1] = gy - 0.004;
+            this.kPos[i * 3 + 1] = gy - 0.001;
           }
         }
       }
@@ -643,7 +643,7 @@ export class FX {
       }
       const h = Math.min(head, this.tDist[i]);
       const t0 = Math.max(0, head - this.tLen[i]);
-      const len = Math.max(0.05, h - t0);
+      const len = Math.max(0.015, h - t0);
       _v.set(this.tDir[i * 3], this.tDir[i * 3 + 1], this.tDir[i * 3 + 2]);
       _p.set(this.tFrom[i * 3], this.tFrom[i * 3 + 1], this.tFrom[i * 3 + 2]).addScaledVector(_v, h);
       _q.setFromUnitVectors(ZAX, _v2.copy(_v));

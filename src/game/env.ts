@@ -172,7 +172,8 @@ export class Env {
     const interior = new THREE.MeshStandardMaterial({ color: 0x241a12, roughness: 1, side: THREE.BackSide, emissive: 0x3a2008, emissiveIntensity: 0.5 });
 
     const fenceWood = (set: TX.PBRSet, name: string, along: 0 | 1 | 2) => {
-      const m = pbrMaterial(name, "madeira", set, 0.65, { normalScale: 1.3, viewDist: 2.5 });
+      const m = pbrMaterial(name, "madeira", set, 0.65, { normalScale: 1.3, viewDist: 2.5, roughness: 0.9 });
+      m.envMapIntensity = 0.4;
       patchMaterial(m, { boxUV: { metersPerTile: 0.65, along }, weather: { mossH: 0.25, mossUp: 0.0, damp: 0.5, stain: 0.0, instanceBase: true, mossAmount: -0.2 } });
       return m;
     };
@@ -180,7 +181,8 @@ export class Env {
     const fenceX = fenceWood(wood1, "cerca-travessa", 0);
 
     const barkMat = (set: TX.PBRSet, name: string, mpt: number, moss = 0.12) => {
-      const m = pbrMaterial(name, "casca", set, mpt, { normalScale: 1.4, vertexColors: true, viewDist: 2.5 });
+      const m = pbrMaterial(name, "casca", set, mpt, { normalScale: 1.4, vertexColors: true, viewDist: 2.5, roughness: 0.94 });
+      m.envMapIntensity = 0.34;
       patchMaterial(m, { weather: { mossH: 1.4, mossUp: 0.05, damp: 0.5, stain: 0, instanceBase: true, mossAmount: moss } });
       return m;
     };
@@ -222,22 +224,22 @@ export class Env {
     });
     scene.add(this.sky.mesh);
 
-    const hemi = new THREE.HemisphereLight(0xa8c8e8, 0x3b4826, 0.52);
+    const hemi = new THREE.HemisphereLight(0xa8c8e8, 0x2f3b1e, 0.45);
     this.hemi = hemi;
     scene.add(hemi);
 
-    this.sun = new THREE.DirectionalLight(0xffdcae, 3.8);
+    this.sun = new THREE.DirectionalLight(0xffdcb0, 3.2);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
-    sc.left = -22;
-    sc.right = 22;
-    sc.top = 22;
-    sc.bottom = -22;
+    sc.left = -26;
+    sc.right = 26;
+    sc.top = 26;
+    sc.bottom = -26;
     sc.near = 1;
     sc.far = 220;
-    this.sun.shadow.bias = -0.00025;
-    this.sun.shadow.normalBias = 0.025;
+    this.sun.shadow.bias = -0.00018;
+    this.sun.shadow.normalBias = 0.012;
     this.sun.position.copy(SUN_DIR).multiplyScalar(120);
     this.sun.target.position.set(0, 0, 0);
     scene.add(this.sun, this.sun.target);
@@ -283,7 +285,7 @@ export class Env {
     });
 
     // ---- vegetação e pedras ----
-    const grass = createGrass(11500);
+    const grass = createGrass(8000);
     grass.meshes.forEach((m) => scene.add(m));
     const flowers = createFlowers(900);
     flowers.meshes.forEach((m) => scene.add(m));
@@ -691,9 +693,9 @@ export class Env {
     const fog = this.scene.fog as THREE.FogExp2;
     fog.density = 0.0025 + d * 0.0125;
     fog.color.copy(HORIZON).lerp(FOREST_FOG, d * 0.88);
-    this.sun.intensity = 3.8 * (1 - 0.66 * d);
-    this.hemi.intensity = 0.52 * (1 - 0.5 * d);
-    this.scene.environmentIntensity = 0.95 * (1 - 0.6 * d);
+    this.sun.intensity = 3.2 * (1 - 0.66 * d);
+    this.hemi.intensity = 0.45 * (1 - 0.5 * d);
+    this.scene.environmentIntensity = 0.78 * (1 - 0.55 * d);
     const fm = this.fireflies.material as THREE.ShaderMaterial;
     fm.uniforms.uTime.value = t;
     fm.uniforms.uDark.value = THREE.MathUtils.smoothstep(d, 0.25, 0.9);

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { makeLensGlintSprite, weaponMats as M } from "./materials";
 import { makeFlashMesh } from "./fx";
 
@@ -207,7 +208,7 @@ export function buildWeapon(type: WeaponType): WeaponModel {
     magBase: new THREE.Vector3(),
     heatMats,
     lensGlints,
-    flash: makeFlashMesh(type === "sniper" ? 0.46 : type === "shotgun" ? 0.44 : 0.36),
+    flash: makeFlashMesh(type === "sniper" ? 0.24 : type === "shotgun" ? 0.22 : 0.17),
   };
   const hm = heatMat();
   heatMats.push(hm);
@@ -558,6 +559,44 @@ export function buildWeapon(type: WeaponType): WeaponModel {
   }
   heatMats.forEach((m) => (m.emissiveIntensity = 0));
   muzzle.add(w.flash);
+
+  // Mescla partes estáticas por material para cortar ~75% dos draw calls das armas!
+  const dynSet = new Set<THREE.Object3D>([muzzle, eject, w.flash]);
+  if (w.bolt) dynSet.add(w.bolt);
+  if (w.pump) dynSet.add(w.pump);
+  if (w.mag) dynSet.add(w.mag);
+  if (w.barrels) dynSet.add(w.barrels);
+  lensGlints.forEach((lg) => dynSet.add(lg.anchor));
+
+  const batches = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const toRemove: THREE.Object3D[] = [];
+  g.updateMatrixWorld(true);
+  for (const ch of [...g.children]) {
+    if (dynSet.has(ch) || !(ch as THREE.Mesh).isMesh) continue;
+    const ms = ch as THREE.Mesh;
+    if (Array.isArray(ms.material)) continue;
+    let geo = ms.geometry.index ? ms.geometry.toNonIndexed() : ms.geometry.clone();
+    for (const k of Object.keys(geo.attributes)) {
+      if (k !== "position" && k !== "normal" && k !== "uv") geo.deleteAttribute(k);
+    }
+    if (!geo.attributes.uv) geo.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
+    if (!geo.attributes.normal) geo.computeVertexNormals();
+    geo.applyMatrix4(ms.matrix);
+    const list = batches.get(ms.material) ?? [];
+    list.push(geo);
+    batches.set(ms.material, list);
+    toRemove.push(ms);
+  }
+  batches.forEach((geos, mat) => {
+    const merged = mergeGeometries(geos, false);
+    if (!merged) return;
+    const m = new THREE.Mesh(merged, mat);
+    m.castShadow = mat !== M.glass && mat !== M.lensHolo && mat !== M.bore;
+    m.receiveShadow = true;
+    g.add(m);
+  });
+  toRemove.forEach((m) => g.remove(m));
+
   return w;
 }
 

@@ -151,6 +151,15 @@ export function patchMaterial(mat: THREE.MeshStandardMaterial, o: PatchOpts) {
           float damp = (1.0 - smoothstep(0.0, 1.2, hRel)) * ${W.damp.toFixed(3)} * (0.4 + n1);
           diffuseColor.rgb *= 1.0 - damp*0.5;
           diffuseColor.rgb *= 1.0 - ${W.stain.toFixed(3)} * smoothstep(0.55, 0.85, n3) * smoothstep(0.5, 3.0, hRel) * 0.55;
+          ${
+            !W.instanceBase
+              ? `float roofAO = 1.0 - 0.46 * smoothstep(2.55, 3.45, hRel) * (1.0 - abs(vWN.y));
+                 float baseAO = mix(0.68, 1.0, smoothstep(0.0, 0.42, hRel));
+                 float porchAO = (vWPos.z > -5.6 && vWPos.z < -2.6 && hRel < 2.85) ? 0.68 : 1.0;
+                 diffuseColor.rgb *= roofAO * baseAO * porchAO;`
+              : `float instBaseAO = mix(0.66, 1.0, smoothstep(0.0, 0.45, hRel));
+                 diffuseColor.rgb *= instBaseAO;`
+          }
           diffuseColor.rgb = mix(diffuseColor.rgb, mossC, m * 0.88);
           gMoss = m;
           ${
@@ -233,13 +242,13 @@ export function terrainMaterial(
       .replace(
         "#include <common>",
         `#include <common>
-        attribute vec4 aSplat; attribute float aTint; attribute float aForest;
-        varying vec4 vSplat; varying float vTint; varying float vForest; varying vec3 vWPos; varying vec3 vWN;`
+        attribute vec4 aSplat; attribute float aTint; attribute float aForest; attribute float aAO;
+        varying vec4 vSplat; varying float vTint; varying float vForest; varying float vAO; varying vec3 vWPos; varying vec3 vWN;`
       )
       .replace(
         "#include <project_vertex>",
         `#include <project_vertex>
-        vSplat = aSplat; vTint = aTint; vForest = aForest; vWPos = (modelMatrix*vec4(transformed,1.0)).xyz; vWN = normalize(mat3(modelMatrix)*objectNormal);`
+        vSplat = aSplat; vTint = aTint; vForest = aForest; vAO = aAO; vWPos = (modelMatrix*vec4(transformed,1.0)).xyz; vWN = normalize(mat3(modelMatrix)*objectNormal);`
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -247,7 +256,7 @@ export function terrainMaterial(
         `#include <common>
         uniform sampler2D tGrass,tDirt,tMud,tPebble,tRock,tForest,tNoise,tStamp;
         uniform vec2 uStampOrigin; uniform float uStampSize;
-        varying vec4 vSplat; varying float vTint; varying float vForest; varying vec3 vWPos; varying vec3 vWN;
+        varying vec4 vSplat; varying float vTint; varying float vForest; varying float vAO; varying vec3 vWPos; varying vec3 vWN;
         ${STREAM_GLSL} ${PERTURB}
         float gH = 0.5;
         vec4 aT(sampler2D t, vec2 p, float s){
@@ -315,7 +324,8 @@ export function terrainMaterial(
         wet = clamp(wet + stmp.g * 0.9 + mudWet * 0.55, 0.0, 1.0);
         col = mix(col, vec3(0.09, 0.16, 0.05), clamp(stmp.b * 0.85, 0.0, 0.85));
         col *= 1.0 - 0.34*wet - stmp.r * 0.28;
-        diffuseColor.rgb *= col * vec3(1.18, 1.15, 1.08);
+        col *= mix(0.40, 1.0, vAO);
+        diffuseColor.rgb *= col * vec3(1.06, 1.04, 0.98);
         float gWetMud = w.z; float gWetAll = wet;
         `
       )
@@ -342,8 +352,9 @@ export function foliageMaterial(map: THREE.Texture, opts: { alphaTest?: number; 
     map,
     side: THREE.DoubleSide,
     alphaTest: opts.alphaTest ?? 0.22,
-    roughness: opts.roughness ?? 0.72,
+    roughness: opts.roughness ?? 0.9,
     metalness: 0,
+    envMapIntensity: 0.35,
     vertexColors: true,
   });
   const sway = opts.sway ?? 1;
@@ -372,39 +383,39 @@ export function foliageMaterial(map: THREE.Texture, opts: { alphaTest?: number; 
           vHgt = position.y;
         }`
       );
-    shader.fragmentShader = FIX_FACE(shader.fragmentShader)
+    shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>\nuniform vec3 uSunView; uniform vec3 uSunColor; varying float vHgt;`)
       .replace(
         "#include <alphatest_fragment>",
         `#ifdef USE_MAP
-          diffuseColor.a = clamp(diffuseColor.a * (1.0 + clamp(length(fwidth(vMapUv)) * 5.0, 0.0, 0.9)), 0.0, 1.0);
+          diffuseColor.a = clamp(diffuseColor.a * (1.0 + clamp(length(fwidth(vMapUv)) * 4.0, 0.0, 0.7)), 0.0, 1.0);
         #endif
-        #include <alphatest_fragment>`
+        #include <alphatest_fragment>
+        float canopyAO = clamp(0.36 + vHgt * 0.14, 0.34, 1.0);
+        diffuseColor.rgb *= canopyAO;`
       )
       .replace(
         "#include <opaque_fragment>",
         `{
           vec3 V = normalize(vViewPosition);
-          float back = pow(clamp(dot(-V, uSunView)*0.5+0.5, 0.0, 1.0), 3.0);
-          float occl = clamp(0.25 + vHgt*0.04, 0.2, 1.0);
-          outgoingLight += diffuseColor.rgb * uSunColor * back * ${trans.toFixed(2)} * occl * 0.5;
+          float back = pow(clamp(dot(V, -uSunView), 0.0, 1.0), 4.0);
+          float occl = clamp(0.35 + vHgt * 0.12, 0.3, 1.0);
+          outgoingLight += diffuseColor.rgb * uSunColor * back * ${trans.toFixed(2)} * occl * 0.18;
         }
         #include <opaque_fragment>`
       );
   };
-  m.customProgramCacheKey = () => `fol${sway}${trans}v2`;
+  m.customProgramCacheKey = () => `fol_v3_${sway}_${trans}`;
   MATERIAL_REGISTRY.push({ name: "folhagem", cls: "folha", material: m, metersPerTile: 1.2, viewDist: 8 });
   return m;
 }
 
 export function grassMaterial() {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0, side: THREE.DoubleSide });
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0, envMapIntensity: 0.34, side: THREE.DoubleSide });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = SHARED.uTime;
-    shader.uniforms.uSunView = SHARED.uSunView;
-    shader.uniforms.uSunColor = SHARED.uSunColor;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", `#include <common>\nuniform float uTime; varying float vTip;`)
+      .replace("#include <common>", `#include <common>\nuniform float uTime; varying float vTip; varying vec2 vGrassUv;`)
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
@@ -414,27 +425,27 @@ export function grassMaterial() {
           #else
             vec3 ip = vec3(0.0);
           #endif
-          float distFade = smoothstep(56.0, 34.0, length(ip - cameraPosition));
+          float distFade = smoothstep(54.0, 32.0, length(ip - cameraPosition));
           float hk = position.y * position.y;
           float ph = ip.x*0.31 + ip.z*0.47;
           transformed.x += (sin(uTime*1.7 + ph) * 0.06 + sin(uTime*3.1 + ph*2.3)*0.02) * hk * 1.8 * distFade;
           transformed.z += (sin(uTime*1.3 + ph*1.3) * 0.04) * hk * 1.8 * distFade;
           transformed *= distFade;
           vTip = clamp(position.y, 0.0, 1.0);
+          vGrassUv = uv;
         }`
       );
-    shader.fragmentShader = FIX_FACE(shader.fragmentShader)
-      .replace("#include <common>", `#include <common>\nuniform vec3 uSunView; uniform vec3 uSunColor; varying float vTip;`)
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\nvarying float vTip; varying vec2 vGrassUv;`)
       .replace(
-        "#include <opaque_fragment>",
-        `{
-          vec3 V = normalize(vViewPosition);
-          float back = pow(clamp(dot(-V, uSunView)*0.5+0.5, 0.0, 1.0), 3.0);
-          outgoingLight += diffuseColor.rgb * uSunColor * back * vTip * 0.24;
-        }
-        #include <opaque_fragment>`
+        "#include <color_fragment>",
+        `#include <color_fragment>
+        float rootAO = mix(0.26, 1.0, smoothstep(0.0, 0.56, vTip));
+        float rib = 1.0 - 0.18 * exp(-abs(vGrassUv.x - 0.5) * 14.0);
+        float stria = 0.86 + 0.16 * sin(vGrassUv.x * 26.0) + 0.06 * cos(vGrassUv.y * 42.0);
+        diffuseColor.rgb *= rootAO * rib * stria;`
       );
   };
-  m.customProgramCacheKey = () => "grass_v2";
+  m.customProgramCacheKey = () => "grass_v3";
   return m;
 }

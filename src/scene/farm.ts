@@ -718,17 +718,20 @@ export function createContactShadows() {
   const tex = new THREE.CanvasTexture(c);
   const geo = new THREE.PlaneGeometry(1, 1);
   geo.rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, opacity: 0.8, fog: true });
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, opacity: 0.9, fog: true });
   const items = REGISTRY.filter((r) => r.type === "tree" || r.type === "rock" || r.type === "post" || r.type === "shrub").filter((r) => !(r.type === "tree" && r.meta?.lod === 1 && Math.hypot(r.x - HOUSE.x, r.z - HOUSE.z) > 70));
   const im = new THREE.InstancedMesh(geo, mat, items.length);
   const m = new THREE.Matrix4();
   items.forEach((r, i) => {
-    const rad = r.type === "tree" ? Math.max(1.2, r.r * 3.6) : r.type === "rock" ? r.r * 1.9 : r.type === "post" ? 0.55 : 1.0;
+    const rad = r.type === "tree" ? Math.max(2.4, r.r * 5.2, (r.meta?.crownR ?? 2.8) * 1.1) : r.type === "rock" ? r.r * 2.1 : r.type === "post" ? 0.65 : 1.15;
     m.compose(V(r.x, H(r.x, r.z) + 0.03, r.z), new THREE.Quaternion(), V(rad, 1, rad));
     im.setMatrixAt(i, m);
   });
+  im.instanceMatrix.needsUpdate = true;
+  im.computeBoundingSphere();
+  if (im.boundingSphere) im.boundingSphere.radius += 6;
   im.renderOrder = 1;
-  im.frustumCulled = false;
+  im.frustumCulled = true;
   im.name = "sombras-de-contato";
   return im;
 }

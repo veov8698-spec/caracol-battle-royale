@@ -32,7 +32,7 @@ export function createForest(mats: ForestMats) {
   }
 
   const cands: Cand[] = [];
-  const pushTree = (kind: TreeKind, x: number, z: number, s: number, lodDist = 40) => {
+  const pushTree = (kind: TreeKind, x: number, z: number, s: number, lodDist = 30) => {
     const d = Math.hypot(x - HOUSE.x, z - HOUSE.z);
     cands.push({ kind, x, z, s, yaw: rng() * 6.28, tilt: new THREE.Vector2((rng() - 0.5) * 0.05, (rng() - 0.5) * 0.05), lod: d < lodDist ? 0 : 1 });
   };
@@ -121,12 +121,20 @@ export function createForest(mats: ForestMats) {
     const v = variants[k][+vi];
     const tg = +lod === 0 ? v.lod0 : v.lod1;
     const trunk = new THREE.InstancedMesh(tg.trunk, mats.bark[barkOf(k as TreeKind)], n);
-    const fol = new THREE.InstancedMesh(tg.foliage, mats.foliage[k as TreeKind], n);
+    const folMat = mats.foliage[k as TreeKind] as THREE.MeshStandardMaterial;
+    const fol = new THREE.InstancedMesh(tg.foliage, folMat, n);
     for (const m of [trunk, fol]) {
       m.castShadow = +lod === 0;
       m.receiveShadow = +lod === 0;
       m.frustumCulled = true;
       m.count = 0;
+    }
+    if (+lod === 0 && folMat.map) {
+      fol.customDepthMaterial = new THREE.MeshDepthMaterial({
+        depthPacking: THREE.RGBADepthPacking,
+        map: folMat.map,
+        alphaTest: 0.36,
+      });
     }
     trunk.name = `tronco-${k}-${vi}-L${lod}`;
     trunk.userData.kind = "wood";
@@ -209,7 +217,7 @@ export function createForest(mats: ForestMats) {
       a.setColorAt(i, new THREE.Color().setScalar(rr(rng, 0.8, 1.1)));
     });
     for (const m of [a, b]) {
-      m.castShadow = true;
+      m.castShadow = false;
       m.receiveShadow = true;
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;

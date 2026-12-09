@@ -143,18 +143,18 @@ export function patchWet(mat: THREE.MeshPhysicalMaterial | THREE.MeshStandardMat
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
     sh.vertexShader = sh.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vObjPos;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvObjPos = position;");
+      .replace("#include <common>", "#include <common>\nvarying vec3 vObjPos; varying float vObjScale;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvObjPos = position; vObjScale = max(0.05, length(vec3(modelMatrix[0].xyz)));");
     sh.fragmentShader = sh.fragmentShader
       .replace(
         "#include <common>",
         `#include <common>
-varying vec3 vObjPos; uniform float uWet; uniform float uSSS; uniform float uHurt; uniform float uDirt; uniform float uCrack; uniform float uSeed; uniform vec3 uC;
+varying vec3 vObjPos; varying float vObjScale; uniform float uWet; uniform float uSSS; uniform float uHurt; uniform float uDirt; uniform float uCrack; uniform float uSeed; uniform vec3 uC;
 ${GLSL_LIB}`
       )
       .replace("#include <color_fragment>", "#include <color_fragment>\n" + f.color)
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n" + f.rough)
-      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + f.bump)
+      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + f.bump.replace(/sc_bump\(([^)]+),\s*([^,]+)\)/g, "sc_bump($1, ($2) * vObjScale)"))
       .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n" + f.emis);
   };
   mat.customProgramCacheKey = () => "wet_" + kind;
@@ -337,7 +337,7 @@ function loadPbrTex(url: string, repX = 2, repY = 2, srgb = true) {
   const t = loader.load(url);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(repX, repY);
-  t.anisotropy = 4;
+  t.anisotropy = 16;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -346,32 +346,32 @@ function loadPbrTex(url: string, repX = 2, repY = 2, srgb = true) {
 function patchWeaponRealism(mat: THREE.MeshStandardMaterial, grimeAmt = 0.25, microScale = 42.0) {
   mat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vWObj;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWObj = position;");
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWObj; varying float vWObjScale;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWObj = position; vWObjScale = max(0.05, length(vec3(modelMatrix[0].xyz)));");
     sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", `#include <common>\nvarying vec3 vWObj;\n${GLSL_LIB}`)
+      .replace("#include <common>", `#include <common>\nvarying vec3 vWObj; varying float vWObjScale;\n${GLSL_LIB}`)
       .replace(
         "#include <color_fragment>",
         `#include <color_fragment>
-        float w_gr = sc_vn(vWObj * ${microScale.toFixed(1)});
-        float w_pat = sc_vn(vWObj * 14.0 + vec3(2.3));
-        float w_wear = smoothstep(0.62, 0.88, sc_vn(vWObj * 26.0 + vec3(5.1)));
-        diffuseColor.rgb *= (0.84 + 0.30 * w_gr);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.62, 0.58, 0.50), w_pat * ${grimeAmt.toFixed(2)});
-        diffuseColor.rgb += vec3(0.06, 0.065, 0.07) * w_wear * ${(grimeAmt * 0.7).toFixed(2)};`
+        float w_gr = sc_vn(vWObj * ${(microScale * 0.55).toFixed(1)});
+        float w_pat = sc_vn(vWObj * 10.0 + vec3(2.3));
+        float w_wear = smoothstep(0.62, 0.88, sc_vn(vWObj * 18.0 + vec3(5.1)));
+        diffuseColor.rgb *= (0.86 + 0.26 * w_gr);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.66, 0.62, 0.54), w_pat * ${grimeAmt.toFixed(2)});
+        diffuseColor.rgb += vec3(0.05, 0.055, 0.06) * w_wear * ${(grimeAmt * 0.65).toFixed(2)};`
       )
       .replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor + (w_pat - 0.5) * 0.24 - w_wear * 0.16, 0.14, 0.96);`
+        roughnessFactor = clamp(roughnessFactor + (w_pat - 0.5) * 0.2 - w_wear * 0.14, 0.16, 0.96);`
       )
       .replace(
         "#include <normal_fragment_maps>",
         `#include <normal_fragment_maps>
-        normal = sc_bump(normal, -vViewPosition, w_gr * 0.7 + w_pat * 0.4, 0.0028);`
+        normal = sc_bump(normal, -vViewPosition, w_gr * 0.65 + w_pat * 0.35, 0.0024 * vWObjScale);`
       );
   };
-  mat.customProgramCacheKey = () => `wreal_${grimeAmt.toFixed(2)}_${microScale.toFixed(0)}`;
+  mat.customProgramCacheKey = () => `wreal_v2_${grimeAmt.toFixed(2)}_${microScale.toFixed(0)}`;
   return mat;
 }
 
@@ -421,7 +421,7 @@ export const weaponMats = {
       map: tGun,
       roughnessMap: tGunData,
       bumpMap: tGunData,
-      bumpScale: 0.012,
+      bumpScale: 0.005,
       color: 0xbac0c8,
       roughness: 0.56,
       metalness: 0.84,
@@ -435,7 +435,7 @@ export const weaponMats = {
       map: tSteel,
       roughnessMap: tSteelData,
       bumpMap: tSteelData,
-      bumpScale: 0.01,
+      bumpScale: 0.004,
       color: 0xaab2bc,
       roughness: 0.42,
       metalness: 0.92,
@@ -464,7 +464,7 @@ export const weaponMats = {
       map: tPoly,
       roughnessMap: tPolyData,
       bumpMap: tPolyData,
-      bumpScale: 0.022,
+      bumpScale: 0.009,
       color: 0xb8bdc2,
       roughness: 0.84,
       metalness: 0.08,
@@ -478,7 +478,7 @@ export const weaponMats = {
       map: tOlive,
       roughnessMap: tOliveData,
       bumpMap: tOliveData,
-      bumpScale: 0.014,
+      bumpScale: 0.006,
       color: 0xc2c8bc,
       roughness: 0.68,
       metalness: 0.36,
@@ -492,7 +492,7 @@ export const weaponMats = {
       map: tTan,
       roughnessMap: tTanData,
       bumpMap: tTanData,
-      bumpScale: 0.014,
+      bumpScale: 0.006,
       color: 0xc8c0b2,
       roughness: 0.68,
       metalness: 0.28,
@@ -533,7 +533,7 @@ export const weaponMats = {
       map: tGun,
       roughnessMap: tGunData,
       bumpMap: tGunData,
-      bumpScale: 0.01,
+      bumpScale: 0.004,
       color: 0x767c84,
       roughness: 0.44,
       metalness: 0.86,

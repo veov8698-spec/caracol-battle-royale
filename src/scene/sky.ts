@@ -95,24 +95,32 @@ export function bakeEnvironmentFromEquirect(renderer: THREE.WebGLRenderer, tex: 
 }
 
 export function farTerrainMaterial() {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, envMapIntensity: 0.35 });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = SHARED.uTime;
+    shader.uniforms.uHorizon = { value: HORIZON };
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vWP2;")
-      .replace("#include <project_vertex>", "#include <project_vertex>\nvWP2 = (modelMatrix*vec4(transformed,1.0)).xyz;");
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWP2; varying vec3 vWN2;")
+      .replace("#include <project_vertex>", "#include <project_vertex>\nvWP2 = (modelMatrix*vec4(transformed,1.0)).xyz; vWN2 = normalize(mat3(modelMatrix)*objectNormal);");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\nvarying vec3 vWP2; uniform float uTime;\n${NOISE_GLSL}`)
+      .replace("#include <common>", `#include <common>\nvarying vec3 vWP2; varying vec3 vWN2; uniform float uTime; uniform vec3 uHorizon;\n${NOISE_GLSL}`)
       .replace(
         "#include <color_fragment>",
         `#include <color_fragment>
         {
-          vec2 q = vWP2.xz*0.0022 + vec2(uTime*0.004, uTime*0.0015);
+          vec2 q = vWP2.xz*0.0022 + vec2(uTime*0.003, uTime*0.001);
           float cs = fbm5(q*1.4);
-          float sh = smoothstep(0.45, 0.68, cs);
-          diffuseColor.rgb *= mix(0.55, 1.08, sh);
-          float can = fbm5(vWP2.xz*0.055) * 0.6 + fbm5(vWP2.xz*0.21)*0.4;
-          diffuseColor.rgb *= 0.65 + 0.7*can;
+          float sh = smoothstep(0.45, 0.7, cs);
+          float detail = fbm5(vWP2.xz*0.045) * 0.55 + fbm5(vWP2.xz*0.18) * 0.35 + fbm5(vWP2.xz*0.55) * 0.2;
+          float ridge = smoothstep(0.35, 0.72, abs(detail - 0.5) * 2.0);
+          diffuseColor.rgb *= (0.58 + 0.78 * detail) * mix(1.0, 0.76, ridge * 0.45);
+          diffuseColor.rgb *= mix(0.62, 1.08, sh);
+          // Sombreamento topográfico + perspectiva aérea realista até o horizonte
+          float slopeShade = clamp(dot(normalize(vWN2), normalize(vec3(-0.7, 0.45, 0.45))) * 0.45 + 0.58, 0.32, 1.12);
+          diffuseColor.rgb *= slopeShade;
+          float dCam = length(vWP2.xz - cameraPosition.xz);
+          float aerial = smoothstep(95.0, 680.0, dCam) * (1.0 - smoothstep(40.0, 240.0, vWP2.y) * 0.25);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uHorizon * vec3(0.78, 0.85, 0.96), clamp(aerial * 0.78, 0.0, 0.78));
         }`
       );
   };
