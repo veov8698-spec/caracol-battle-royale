@@ -157,8 +157,12 @@ export function patchMaterial(mat: THREE.MeshStandardMaterial, o: PatchOpts) {
                  float baseAO = mix(0.68, 1.0, smoothstep(0.0, 0.42, hRel));
                  float porchAO = (vWPos.z > -5.6 && vWPos.z < -2.6 && hRel < 2.85) ? 0.68 : 1.0;
                  diffuseColor.rgb *= roofAO * baseAO * porchAO;`
-              : `float instBaseAO = mix(0.66, 1.0, smoothstep(0.0, 0.45, hRel));
-                 diffuseColor.rgb *= instBaseAO;`
+              : `float instBaseAO = mix(0.56, 1.0, smoothstep(0.0, 0.55, hRel));
+                 // Sombreamento filtrado (dappled) das folhas da copa projetado sobre a madeira embaixo
+                 float leafPatch = texture2D(uNoise, vWPos.xz * 0.22 + vec2(hRel * 0.08, -hRel * 0.05)).r * 0.65
+                                 + texture2D(uNoise, vWPos.xz * 0.62 + vec2(hRel * 0.14)).g * 0.35;
+                 float canopyDapple = mix(1.0, mix(0.54, 1.0, smoothstep(0.32, 0.78, leafPatch)), smoothstep(0.35, 2.2, hRel));
+                 diffuseColor.rgb *= instBaseAO * canopyDapple;`
           }
           diffuseColor.rgb = mix(diffuseColor.rgb, mossC, m * 0.88);
           gMoss = m;
@@ -361,7 +365,7 @@ export function foliageMaterial(map: THREE.Texture, opts: { alphaTest?: number; 
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = SHARED.uTime;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", `#include <common>\nuniform float uTime; varying float vHgt;`)
+      .replace("#include <common>", `#include <common>\nuniform float uTime; varying float vHgt; varying vec3 vFolWP;`)
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
@@ -378,15 +382,19 @@ export function foliageMaterial(map: THREE.Texture, opts: { alphaTest?: number; 
           transformed.x += (w1*0.07 + w2*0.03) * ${sway.toFixed(2)} * (0.25 + k*1.2);
           transformed.z += (w1*0.04 + w2*0.04) * ${sway.toFixed(2)} * (0.25 + k*1.2);
           vHgt = position.y;
+          vFolWP = ip + transformed;
         }`
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\nvarying float vHgt;`)
+      .replace("#include <common>", `#include <common>\nvarying float vHgt; varying vec3 vFolWP;`)
       .replace(
         "#include <alphatest_fragment>",
         `#include <alphatest_fragment>
-        float canopyAO = clamp(0.42 + vHgt * 0.09, 0.38, 1.0);
-        diffuseColor.rgb *= canopyAO;`
+        float canopyAO = clamp(0.40 + vHgt * 0.085, 0.36, 1.0);
+        // Micro-variação orgânica de cor entre galhos e alturas (elimina verde chapado uniforme)
+        float varHue = sin(vFolWP.x * 0.42 + vFolWP.z * 0.37) * cos(vFolWP.y * 0.55 - vFolWP.x * 0.21);
+        vec3 leafShift = mix(vec3(0.86, 0.96, 1.06), vec3(1.14, 1.02, 0.78), varHue * 0.5 + 0.5);
+        diffuseColor.rgb *= canopyAO * leafShift;`
       )
       .replace(
         "#include <lights_lambert_pars_fragment>",
@@ -397,22 +405,23 @@ export function foliageMaterial(map: THREE.Texture, opts: { alphaTest?: number; 
         };
         void RE_Direct_Lambert( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
           float rawNL = dot( geometryNormal, directLight.direction );
-          // Difusão envolvente (wrapped) elimina contraste chapado entre folhas ao sol e na sombra
-          float wrapNL = clamp( ( rawNL + 0.55 ) / 1.55, 0.0, 1.0 );
+          // Difusão cinematográfica: sol dourado quente nas faces iluminadas + translucidez clorofila
+          float wrapNL = clamp( ( rawNL + 0.52 ) / 1.52, 0.0, 1.0 );
           float backNL = clamp( ( -rawNL + 0.25 ) / 1.25, 0.0, 1.0 );
           float viewSun = pow( clamp( dot( geometryViewDir, -directLight.direction ), 0.0, 1.0 ), 3.0 );
-          vec3 frontIrr = wrapNL * 0.74 * directLight.color;
-          vec3 sssIrr = ( backNL * 0.16 + viewSun * 0.28 * ${trans.toFixed(2)} ) * directLight.color * vec3( 0.60, 1.08, 0.32 );
+          vec3 frontIrr = wrapNL * 0.76 * directLight.color * vec3( 1.06, 0.97, 0.84 );
+          vec3 sssIrr = ( backNL * 0.16 + viewSun * 0.30 * ${trans.toFixed(2)} ) * directLight.color * vec3( 0.72, 1.08, 0.30 );
           reflectedLight.directDiffuse += ( frontIrr + sssIrr ) * BRDF_Lambert( material.diffuseColor );
         }
         void RE_IndirectDiffuse_Lambert( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
-          reflectedLight.indirectDiffuse += irradiance * 0.92 * BRDF_Lambert( material.diffuseColor );
+          // Sombras indiretas ligeiramente frias/esmeralda para profundidade cinematográfica
+          reflectedLight.indirectDiffuse += irradiance * vec3( 0.74, 0.90, 1.02 ) * BRDF_Lambert( material.diffuseColor );
         }
         #define RE_Direct RE_Direct_Lambert
         #define RE_IndirectDiffuse RE_IndirectDiffuse_Lambert`
       );
   };
-  m.customProgramCacheKey = () => `fol_v4_lambert_${sway}_${trans}`;
+  m.customProgramCacheKey = () => `fol_v5_cine_${sway}_${trans}`;
   MATERIAL_REGISTRY.push({ name: "folhagem", cls: "folha", material: m, metersPerTile: 1.2, viewDist: 8 });
   return m;
 }

@@ -84,18 +84,27 @@ export function buildConifer(seed: number, kind: "spruce" | "pine", lod: 0 | 1):
     const flare = 1 + 1.4 * Math.exp(-(y + 0.4) / 0.55);
     radii.push(Math.max(0.012, r0 * (1 - 0.94 * Math.pow(t, 0.72)) * flare));
   }
-  const barkCol: [number, number, number] = [0.9 + rng() * 0.2, 0.9 + rng() * 0.15, 0.9 + rng() * 0.1];
-  trunk.addTube(pts, radii, sides, 1.6, barkCol, true);
+  const crownBase = H * (spruce ? rr(rng, 0.1, 0.22) : rr(rng, 0.48, 0.62));
+  const barkCol: [number, number, number] = spruce ? [0.56, 0.46, 0.38] : [0.66, 0.52, 0.42];
+  const coniferBarkAt = (_t: number, p: THREE.Vector3): [number, number, number] => {
+    const baseAO = 0.56 + 0.44 * THREE.MathUtils.smoothstep(p.y, -0.1, 0.85);
+    // Sombreamento forte das agulhas da copa sobre o tronco logo abaixo e dentro da copa
+    const underCrown = THREE.MathUtils.smoothstep(p.y, crownBase * 0.48, crownBase * 1.18);
+    const crownAO = 1.0 - 0.60 * underCrown;
+    const k = baseAO * crownAO;
+    return [barkCol[0] * k * (1 - 0.08 * underCrown), barkCol[1] * k, barkCol[2] * k * (1 - 0.06 * underCrown)];
+  };
+  trunk.addTube(pts, radii, sides, 0.85, coniferBarkAt, true);
   const rootEnds: THREE.Vector3[] = [];
-  const reach = addRoots(trunk, rng, r0, lod === 0 ? 6 : 4, lod === 0 ? 6 : 5, 1.2, barkCol, 1, rootEnds);
+  const rootCol: [number, number, number] = [barkCol[0] * 0.68, barkCol[1] * 0.68, barkCol[2] * 0.64];
+  const reach = addRoots(trunk, rng, r0, lod === 0 ? 6 : 4, lod === 0 ? 6 : 5, 0.72, rootCol, 1, rootEnds);
 
   const branches: BranchRec[] = [];
-  const crownBase = H * (spruce ? rr(rng, 0.1, 0.22) : rr(rng, 0.48, 0.62));
   const spacing = (spruce ? 0.68 : 1.15) * (lod === 0 ? 1 : 1.6);
   const Lmax = spruce ? rr(rng, 2.6, 3.6) : rr(rng, 2.8, 4);
   const tintBase: [number, number, number] = spruce ? [0.58, 0.76, 0.64] : [0.78, 0.9, 0.64];
   let golden = rng() * 6.28;
-  // galhos secos inferiores
+  // galhos secos inferiores (sombreados pela copa acima)
   if (lod === 0) {
     for (let y = 1.6; y < crownBase; y += rr(rng, 1.1, 1.8)) {
       const { p, r } = pathAt(pts, radii, (y + 0.4) / (H + 0.4));
@@ -104,7 +113,7 @@ export function buildConifer(seed: number, kind: "spruce" | "pine", lod: 0 | 1):
       const L = rr(rng, 0.35, 0.95);
       const bp = [p.clone(), p.clone().addScaledVector(d, L * 0.5).add(V(0, 0.05, 0)), p.clone().addScaledVector(d, L)];
       branches.push({ start: bp[0].clone(), parentPoint: p.clone(), parentRadius: r });
-      trunk.addTube(bp, [r * 0.28, r * 0.15, 0.012], 5, 0.5, barkCol);
+      trunk.addTube(bp, [r * 0.28, r * 0.15, 0.012], 5, 0.45, coniferBarkAt, true);
     }
   }
   for (let y = crownBase; y < H * 0.985; y += spacing * rr(rng, 0.8, 1.2)) {
@@ -126,7 +135,7 @@ export function buildConifer(seed: number, kind: "spruce" | "pine", lod: 0 | 1):
       if (lod === 0 && L > 1.0) {
         const bp: THREE.Vector3[] = [], br: number[] = [];
         for (let s = 0; s <= nS; s++) { bp.push(bpt(s / nS)); br.push(Math.max(0.006, (0.018 + 0.011 * L) * (1 - (s / nS) * 0.9))); }
-        trunk.addTube(bp, br, 5, 0.6, barkCol);
+        trunk.addTube(bp, br, 5, 0.48, [barkCol[0] * 0.42, barkCol[1] * 0.45, barkCol[2] * 0.4], true);
       }
       // ramos de agulhas ao longo do galho
       const step = lod === 0 ? (spruce ? 0.85 : 1.15) : 1.7;
@@ -161,10 +170,10 @@ export function buildConifer(seed: number, kind: "spruce" | "pine", lod: 0 | 1):
 
 /* ======================== FOLHAS LARGAS ======================== */
 const BP: Record<string, { Ht: [number, number]; r0: [number, number]; nPrim: number; L: [number, number]; crownR: number; size: number; sec: number; bark: [number, number, number]; lean: number }> = {
-  oak: { Ht: [3.2, 5], r0: [0.4, 0.58], nPrim: 6, L: [4.5, 6.5], crownR: 5.6, size: 2.2, sec: 3, bark: [1, 0.95, 0.9], lean: 0.5 },
-  beech: { Ht: [5, 7.5], r0: [0.3, 0.42], nPrim: 7, L: [3.6, 5.2], crownR: 4.6, size: 2.0, sec: 3, bark: [0.9, 0.9, 0.88], lean: 0.3 },
-  birch: { Ht: [6.5, 9.5], r0: [0.12, 0.19], nPrim: 8, L: [2.2, 3.6], crownR: 2.8, size: 1.5, sec: 2, bark: [1, 1, 1], lean: 0.8 },
-  ancient: { Ht: [4.5, 6.5], r0: [0.9, 1.25], nPrim: 8, L: [6, 9], crownR: 8.5, size: 2.8, sec: 3, bark: [0.95, 1, 0.9], lean: 0.4 },
+  oak: { Ht: [3.2, 5], r0: [0.4, 0.58], nPrim: 6, L: [4.5, 6.5], crownR: 5.6, size: 2.2, sec: 3, bark: [0.64, 0.56, 0.47], lean: 0.5 },
+  beech: { Ht: [5, 7.5], r0: [0.3, 0.42], nPrim: 7, L: [3.6, 5.2], crownR: 4.6, size: 2.0, sec: 3, bark: [0.60, 0.56, 0.50], lean: 0.3 },
+  birch: { Ht: [6.5, 9.5], r0: [0.12, 0.19], nPrim: 8, L: [2.2, 3.6], crownR: 2.8, size: 1.5, sec: 2, bark: [0.76, 0.72, 0.66], lean: 0.8 },
+  ancient: { Ht: [4.5, 6.5], r0: [0.9, 1.25], nPrim: 8, L: [6, 9], crownR: 8.5, size: 2.8, sec: 3, bark: [0.56, 0.50, 0.42], lean: 0.4 },
 };
 
 export function buildBroadleaf(seed: number, kind: "oak" | "beech" | "birch" | "ancient", lod: 0 | 1): TreeGeo {
@@ -190,15 +199,26 @@ export function buildBroadleaf(seed: number, kind: "oak" | "beech" | "birch" | "
     const taper = kind === "birch" ? 1 - 0.85 * t : 1 - 0.78 * Math.pow(t, 1.15);
     radii.push(Math.max(0.03, r0 * taper * flare));
   }
-  const barkCol: [number, number, number] = [P.bark[0] * (0.88 + rng() * 0.2), P.bark[1] * (0.88 + rng() * 0.2), P.bark[2] * (0.9 + rng() * 0.15)];
-  const uvm = kind === "ancient" ? 1.8 : 1.4;
-  trunk.addTube(pts, radii, sides, uvm, barkCol, true);
-  const rootEnds: THREE.Vector3[] = [];
-  const nRoots = kind === "ancient" ? 9 : kind === "birch" ? 4 : 6;
-  const reach = addRoots(trunk, rng, r0, lod === 0 ? nRoots : Math.min(5, nRoots), lod === 0 ? 7 : 5, uvm, barkCol, kind === "ancient" ? 1.3 : 1, rootEnds);
-
+  const barkCol: [number, number, number] = [P.bark[0] * (0.86 + rng() * 0.16), P.bark[1] * (0.86 + rng() * 0.16), P.bark[2] * (0.86 + rng() * 0.14)];
   const crownC = pts[Math.floor(nT * 0.85)].clone().add(V(0, P.crownR * 0.35, 0));
   const crownR = P.crownR;
+  const uvm = kind === "ancient" ? 0.92 : 0.72;
+  // Oclusão realista sob a copa: escurece a madeira logo embaixo e dentro das folhas + contato com o solo
+  const barkShadeAt = (_t: number, p: THREE.Vector3): [number, number, number] => {
+    const baseAO = 0.55 + 0.45 * THREE.MathUtils.smoothstep(p.y, -0.1, 0.85);
+    const underCrown = THREE.MathUtils.smoothstep(p.y, Ht * 0.36, Ht * 0.98);
+    const dCrown = p.distanceTo(crownC) / Math.max(1, crownR * 1.15);
+    const insideCrown = 1.0 - THREE.MathUtils.smoothstep(dCrown, 0.25, 1.12);
+    const shade = Math.max(0.32, 1.0 - 0.54 * underCrown - 0.16 * insideCrown);
+    const k = baseAO * shade;
+    return [barkCol[0] * k * (1 - 0.08 * underCrown), barkCol[1] * k, barkCol[2] * k * (1 - 0.06 * underCrown)];
+  };
+  trunk.addTube(pts, radii, sides, uvm, barkShadeAt, true);
+  const rootEnds: THREE.Vector3[] = [];
+  const nRoots = kind === "ancient" ? 9 : kind === "birch" ? 4 : 6;
+  const rootCol: [number, number, number] = [barkCol[0] * 0.66, barkCol[1] * 0.66, barkCol[2] * 0.62];
+  const reach = addRoots(trunk, rng, r0, lod === 0 ? nRoots : Math.min(5, nRoots), lod === 0 ? 7 : 5, uvm * 0.9, rootCol, kind === "ancient" ? 1.3 : 1, rootEnds);
+
   const branches: BranchRec[] = [];
   const clusters: [THREE.Vector3, number][] = [];
   const nPrim = Math.round(P.nPrim * (kind === "ancient" ? 1 : 1) * (lod === 0 ? 1 : 0.8));
@@ -218,7 +238,12 @@ export function buildBroadleaf(seed: number, kind: "oak" | "beech" | "birch" | "
       br.push(Math.max(0.018, r_start * Math.pow(1 - s / S, 0.9) + 0.012));
     }
     branches.push({ start: start.clone(), parentPoint: parentPoint.clone(), parentRadius: parentR });
-    trunk.addTube(bp, br, depth === 0 ? (lod === 0 ? 8 : 5) : 5, 0.9, barkCol);
+    trunk.addTube(bp, br, depth === 0 ? (lod === 0 ? 8 : 5) : 5, 0.55, (t, p) => {
+      const c = barkShadeAt(t, p);
+      // Galhos dentro da folhagem recebem sombra extra das folhas acima
+      const extra = 0.72 + 0.14 * t;
+      return [c[0] * extra, c[1] * extra, c[2] * extra];
+    }, true);
     // folhas ao longo e na ponta
     const stepL = P.size * (lod === 0 ? 0.55 : 0.9);
     for (let l = L * 0.35; l < L; l += stepL) {
@@ -277,7 +302,7 @@ export function buildShrub(seed: number): { stems: THREE.BufferGeometry; foliage
     const a = rng() * 6.28;
     const out = rr(rng, 0.2, 0.7);
     const pts = [V(0, -0.1, 0), V(Math.cos(a) * out * 0.3, H * 0.3, Math.sin(a) * out * 0.3), V(Math.cos(a) * out * 0.8, H * 0.65, Math.sin(a) * out * 0.8), V(Math.cos(a) * out, H * rr(rng, 0.85, 1.05), Math.sin(a) * out)];
-    stems.addTube(pts, [0.022, 0.016, 0.01, 0.006], 5, 0.4, [0.8, 0.75, 0.7]);
+    stems.addTube(pts, [0.022, 0.016, 0.01, 0.006], 5, 0.4, [0.46, 0.42, 0.36], true);
     for (let k = 1; k < 4; k++) fol.addLeafCluster(pts[k].clone().add(V((rng() - 0.5) * 0.3, 0.1, (rng() - 0.5) * 0.3)), rr(rng, 0.5, 0.75), 3, rng, crown, 0.8, [0.95, 1.05, 0.75], 0.7);
   }
   return { stems: stems.build(), foliage: fol.build(), height: H };
@@ -308,39 +333,36 @@ export function buildFern(seed: number): THREE.BufferGeometry {
   return b.build();
 }
 
-/* ======================= ÁRVORES DISTANTES (LOD2) ======================= */
+/* ======================= ÁRVORES DISTANTES (LOD2 ORGÂNICO) ======================= */
 export function buildFarConifer(seed: number): THREE.BufferGeometry {
   const rng = mulberry32(seed);
-  const parts: THREE.BufferGeometry[] = [];
-  const tiers = 6;
-  const H = 1;
+  const b = new GeoBuilder();
+  const tiers = 7;
   for (let i = 0; i < tiers; i++) {
     const t = i / tiers;
-    const r = (1 - t) * 0.32 + 0.06;
-    const h = 0.36;
-    const g = new THREE.ConeGeometry(r, h, 7, 1, true);
-    g.translate(0, 0.12 + t * 0.85 * H + h / 2 - 0.1, 0);
-    g.rotateY(rng() * 6);
-    const pos = g.attributes.position;
-    const col = new Float32Array(pos.count * 3);
-    for (let v = 0; v < pos.count; v++) {
-      const k = 0.55 + 0.6 * t + (pos.getY(v) > 0.2 + t ? 0.15 : 0) + rng() * 0.15;
-      col[v * 3] = 0.07 * k; col[v * 3 + 1] = 0.16 * k; col[v * 3 + 2] = 0.08 * k;
-    }
-    g.setAttribute("color", new THREE.BufferAttribute(col, 3));
-    parts.push(g.toNonIndexed());
-  }
-  const b = new GeoBuilder();
-  for (const g of parts) {
-    const p = g.attributes.position, n = g.attributes.normal, c = g.attributes.color;
+    const r = (1 - t * 0.88) * 0.34 + 0.04;
+    const h = 0.32 * (1 - t * 0.22);
+    const g = new THREE.ConeGeometry(r, h, 9, 2, true).toNonIndexed();
+    g.rotateY(rng() * 6.28);
+    const p = g.attributes.position, n = g.attributes.normal;
+    const yOff = 0.10 + t * 0.84 + h * 0.45;
     const base = b.count;
-    for (let i = 0; i < p.count; i++) {
-      b.pos.push(p.getX(i), p.getY(i), p.getZ(i));
-      const nn = V(n.getX(i), n.getY(i) + 0.6, n.getZ(i)).normalize();
+    for (let v = 0; v < p.count; v++) {
+      let vx = p.getX(v), vy = p.getY(v), vz = p.getZ(v);
+      const ang = Math.atan2(vz, vx);
+      // Quebra o cone liso em galhos irregulares de pinheiro real
+      const jag = 0.72 + 0.48 * (0.5 + 0.5 * Math.sin(ang * 5 + i * 2.1 + seed) * Math.cos(ang * 3 - i * 1.4));
+      const droop = vy < 0 ? -0.045 * jag : 0;
+      vx *= jag;
+      vz *= jag;
+      vy += yOff + droop;
+      const nn = V(n.getX(v), n.getY(v) + 0.55, n.getZ(v)).normalize();
+      const k = (0.38 + 0.68 * t) * (vy > yOff ? 1.08 : 0.74);
+      b.pos.push(vx, vy, vz);
       b.nor.push(nn.x, nn.y, nn.z);
       b.uv.push(0, 0);
-      b.col.push(c.getX(i), c.getY(i), c.getZ(i));
-      b.idx.push(base + i);
+      b.col.push(0.055 * k, 0.135 * k, 0.072 * k);
+      b.idx.push(base + v);
     }
   }
   return b.build();
@@ -349,30 +371,37 @@ export function buildFarConifer(seed: number): THREE.BufferGeometry {
 export function buildFarBroadleaf(seed: number): THREE.BufferGeometry {
   const rng = mulberry32(seed);
   const b = new GeoBuilder();
-  for (let k = 0; k < 4; k++) {
-    const g = new THREE.IcosahedronGeometry(0.28 + rng() * 0.1, 1).toNonIndexed();
-    g.translate((rng() - 0.5) * 0.35, 0.55 + k * 0.1 + rng() * 0.15, (rng() - 0.5) * 0.35);
+  // 7 aglomerados irregulares e recortados (elimina aparência de esferas/balões lisos!)
+  for (let k = 0; k < 7; k++) {
+    const g = new THREE.IcosahedronGeometry(0.20 + rng() * 0.09, 1).toNonIndexed();
+    const ox = (rng() - 0.5) * 0.44, oy = 0.48 + (k / 7) * 0.36 + (rng() - 0.5) * 0.1, oz = (rng() - 0.5) * 0.44;
+    const sx = 0.85 + rng() * 0.45, sy = 0.62 + rng() * 0.35, sz = 0.85 + rng() * 0.45;
     const p = g.attributes.position, n = g.attributes.normal;
     const base = b.count;
     for (let i = 0; i < p.count; i++) {
-      const s = 0.55 + 0.6 * (p.getY(i) - 0.4) + rng() * 0.12;
-      b.pos.push(p.getX(i), p.getY(i), p.getZ(i));
-      b.nor.push(n.getX(i), n.getY(i), n.getZ(i));
+      let vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
+      const bump = 0.72 + 0.56 * Math.abs(Math.sin(vx * 11 + vy * 9 + seed + k) * Math.cos(vz * 13 - vx * 7 + k * 2));
+      vx = vx * sx * bump + ox;
+      vy = vy * sy * bump + oy;
+      vz = vz * sz * bump + oz;
+      const ao = 0.38 + 0.72 * THREE.MathUtils.smoothstep(vy, 0.32, 0.96);
+      const nn = V(n.getX(i), n.getY(i) * 0.8 + 0.35, n.getZ(i)).normalize();
+      b.pos.push(vx, vy, vz);
+      b.nor.push(nn.x, nn.y, nn.z);
       b.uv.push(0, 0);
-      b.col.push(0.1 * s, 0.2 * s, 0.07 * s);
+      b.col.push(0.085 * ao, 0.165 * ao, 0.052 * ao);
       b.idx.push(base + i);
     }
   }
-  // tronco
-  const trunk = new THREE.CylinderGeometry(0.03, 0.05, 0.5, 5).toNonIndexed();
-  trunk.translate(0, 0.25, 0);
+  const trunk = new THREE.CylinderGeometry(0.028, 0.052, 0.52, 5).toNonIndexed();
+  trunk.translate(0, 0.26, 0);
   const p = trunk.attributes.position, n = trunk.attributes.normal;
   const base = b.count;
   for (let i = 0; i < p.count; i++) {
     b.pos.push(p.getX(i), p.getY(i), p.getZ(i));
     b.nor.push(n.getX(i), n.getY(i), n.getZ(i));
     b.uv.push(0, 0);
-    b.col.push(0.1, 0.07, 0.05);
+    b.col.push(0.09, 0.065, 0.048);
     b.idx.push(base + i);
   }
   return b.build();

@@ -442,19 +442,20 @@ export class FX {
     this.chunks.instanceColor!.needsUpdate = true;
   }
 
-  // lama / areia / poeira de uma colisão com o chão
-  dirt(p: THREE.Vector3, kind: "mud" | "sand" | "leaf", power: number, count = 8, dir?: THREE.Vector3) {
+  // lama / areia / poeira fina de impactos (sem blocos grandes)
+  dirt(p: THREE.Vector3, kind: "mud" | "sand" | "leaf", power: number, count = 6, dir?: THREE.Vector3) {
     if (!settings.particles) return;
-    const colors = kind === "mud" ? [0x2a1a10, 0x3a2616, 0x1d120b] : kind === "sand" ? [0xc2a56b, 0xd4b97c, 0xb39560] : [0x6a4a22, 0x7d5a2a, 0x4a3a1a];
-    for (let i = 0; i < count; i++) {
-      _v.set((Math.random() - 0.5) * 2, 0.6 + Math.random() * 1.2, (Math.random() - 0.5) * 2).multiplyScalar(power);
-      if (dir) _v.addScaledVector(dir, power * 0.8);
-      this.chunk(p, _v, 0.015 + Math.random() * 0.03, colors[i % 3], 2.5, 14, 0.2);
+    const colors = kind === "mud" ? [0x2a1a10, 0x3a2616, 0x1d120b] : kind === "sand" ? [0x8c734b, 0x9c8258, 0x735c3a] : [0x543c1e, 0x624724, 0x3c2e16];
+    const nTiny = Math.min(4, Math.ceil(count * 0.5));
+    for (let i = 0; i < nTiny; i++) {
+      _v.set((Math.random() - 0.5) * 1.8, 0.5 + Math.random() * 1.0, (Math.random() - 0.5) * 1.8).multiplyScalar(power * 0.75);
+      if (dir) _v.addScaledVector(dir, power * 0.6);
+      this.chunk(p, _v, 0.003 + Math.random() * 0.004, colors[i % 3], 0.55, 14, 0.15);
     }
-    const pc = kind === "sand" ? 0xd9c490 : kind === "mud" ? 0x5b4330 : 0x8a7a50;
+    const pc = kind === "sand" ? 0xc8b282 : kind === "mud" ? 0x523c2a : 0x7a6a44;
     for (let i = 0; i < Math.ceil(count / 3); i++) {
-      _v.set((Math.random() - 0.5) * 1.2, 0.2 + Math.random() * 0.6, (Math.random() - 0.5) * 1.2).multiplyScalar(power * 0.6);
-      this.puff(p, _v, 0.25, 3.5, pc, kind === "sand" ? 0.45 : 0.3, 0.9 + Math.random() * 0.6, 2.0);
+      _v.set((Math.random() - 0.5) * 1.0, 0.18 + Math.random() * 0.45, (Math.random() - 0.5) * 1.0).multiplyScalar(power * 0.45);
+      this.puff(p, _v, 0.08, 2.8, pc, kind === "sand" ? 0.34 : 0.26, 0.65 + Math.random() * 0.45, 2.0);
     }
   }
 

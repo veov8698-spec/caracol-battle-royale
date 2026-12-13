@@ -20,8 +20,16 @@ export class GeoBuilder {
   }
 
   /** tubo ao longo de pontos; UV isotrópico (uvMeter = metros por repetição de textura) */
-  addTube(pts: THREE.Vector3[], radii: number[], sides: number, uvMeter: number, color: [number, number, number] = [1, 1, 1], cap = false) {
+  addTube(
+    pts: THREE.Vector3[],
+    radii: number[],
+    sides: number,
+    uvMeter: number,
+    color: [number, number, number] | ((t: number, p: THREE.Vector3) => [number, number, number]) = [1, 1, 1],
+    cap = false
+  ) {
     const n = pts.length;
+    const colFn = typeof color === "function" ? color : () => color;
     const T: THREE.Vector3[] = [];
     for (let i = 0; i < n; i++) {
       const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
@@ -36,11 +44,13 @@ export class GeoBuilder {
       N = N.clone().sub(t.clone().multiplyScalar(N.dot(t))).normalize();
       const B = new THREE.Vector3().crossVectors(t, N);
       const start = this.count;
+      const frac = n > 1 ? i / (n - 1) : 0;
+      const rc = colFn(frac, pts[i]);
       for (let j = 0; j <= sides; j++) {
         const a = (j / sides) * Math.PI * 2;
         const d = N.clone().multiplyScalar(Math.cos(a)).add(B.clone().multiplyScalar(Math.sin(a)));
         const p = pts[i].clone().add(d.clone().multiplyScalar(radii[i]));
-        this.vert(p, d, (k * j) / sides, len / uvMeter, color);
+        this.vert(p, d, (k * j) / sides, len / uvMeter, rc);
       }
       rings.push(start);
     };
@@ -60,12 +70,14 @@ export class GeoBuilder {
       // pula conexões entre anéis duplicados (mesma posição)
       if (pts.length && this.pos[a * 3] === this.pos[b * 3] && this.pos[a * 3 + 1] === this.pos[b * 3 + 1] && this.pos[a * 3 + 2] === this.pos[b * 3 + 2]) continue;
       for (let j = 0; j < sides; j++) {
-        this.idx.push(a + j, b + j, a + j + 1, a + j + 1, b + j, b + j + 1);
+        // Winding CCW voltado para fora (+N): elimina troncos ocos / invertidos!
+        this.idx.push(a + j, a + j + 1, b + j, a + j + 1, b + j + 1, b + j);
       }
     }
     if (cap) {
       const last = rings[rings.length - 1];
-      const c = this.vert(pts[n - 1].clone().add(T[n - 1].clone().multiplyScalar(radii[n - 1] * 0.2)), T[n - 1], 0.5, len / uvMeter, color);
+      const tipCol = colFn(1, pts[n - 1]);
+      const c = this.vert(pts[n - 1].clone().add(T[n - 1].clone().multiplyScalar(radii[n - 1] * 0.2)), T[n - 1], 0.5, len / uvMeter, tipCol);
       for (let j = 0; j < sides; j++) this.idx.push(last + j, last + j + 1, c);
     }
   }

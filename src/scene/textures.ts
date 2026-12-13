@@ -335,33 +335,57 @@ export function leafTexture(kind: LeafKind): THREE.CanvasTexture {
   const rng = mulberry32({ oak: 1, broad: 2, birch: 3, pine: 4, fir: 5, fern: 6, fallen: 7, shrub: 8 }[kind]);
   ctx.clearRect(0, 0, S, S);
   if (kind === "pine" || kind === "fir") {
-    const stem = (t: number) => ({ x: S / 2 + Math.sin(t * 2.2) * 14, y: S - 10 - t * (S - 40) });
-    for (let t = 0.08; t <= 0.92; t += 0.09) {
-      const p = stem(t);
-      const rad = (1 - t * 0.55) * (kind === "pine" ? 48 : 38);
-      ctx.fillStyle = hsl(kind === "pine" ? 105 : 132, 36, kind === "pine" ? 14 : 11);
-      ctx.beginPath(); ctx.ellipse(p.x, p.y, rad, rad * 0.72, 0, 0, Math.PI * 2); ctx.fill();
+    // Ramo orgânico ramificado de pinheiro/abeto com múltiplos sub-galhos plumosos (elimina efeito de barras retangulares)
+    const isPine = kind === "pine";
+    const mainStem = (t: number) => ({ x: S * 0.5 + Math.sin(t * 2.6) * 18, y: S - 14 - t * (S - 36) });
+    const subBranches: { sx: number; sy: number; ex: number; ey: number; rad: number }[] = [];
+    for (let k = 0; k < 9; k++) {
+      const t = 0.08 + (k / 8) * 0.78;
+      const p = mainStem(t);
+      const side = k % 2 === 0 ? -1 : 1;
+      const reach = (1 - t * 0.62) * (isPine ? 185 : 165) * (0.78 + rng() * 0.35);
+      const ang = -Math.PI / 2 + side * (0.68 + rng() * 0.38);
+      subBranches.push({ sx: p.x, sy: p.y, ex: p.x + Math.cos(ang) * reach, ey: p.y + Math.sin(ang) * reach, rad: (1 - t * 0.5) * 44 });
     }
-    ctx.strokeStyle = hsl(25, 30, 20);
-    ctx.lineWidth = 8;
-    ctx.beginPath();
-    for (let t = 0; t <= 1.01; t += 0.05) { const p = stem(t); t === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y); }
-    ctx.stroke();
-    const n = kind === "pine" ? 440 : 540;
+    // Núcleo escuro profundo nos sub-ramos para dar volume tridimensional
+    for (const sb of subBranches) {
+      for (let u = 0.15; u <= 0.9; u += 0.22) {
+        const bx = sb.sx + (sb.ex - sb.sx) * u, by = sb.sy + (sb.ey - sb.sy) * u;
+        const r = sb.rad * (1 - u * 0.55) * (0.65 + rng() * 0.4);
+        ctx.fillStyle = hsl(isPine ? 102 + rng() * 14 : 132 + rng() * 14, 34, isPine ? 13 : 10);
+        ctx.beginPath(); ctx.ellipse(bx, by, r, r * 0.65, rng() * 3.14, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // Ramo central e sub-galhos lenhosos
+    ctx.strokeStyle = hsl(24, 32, 18);
     ctx.lineCap = "round";
-    for (let i = 0; i < n; i++) {
-      const t = Math.pow(rng(), 0.88);
-      const p = stem(t);
-      const side = rng() < 0.5 ? -1 : 1;
-      const spread = (kind === "pine" ? 1.12 : 1.28) + rng() * 0.22;
-      const ang = -Math.PI / 2 + side * (spread - t * 0.5) + (rng() - 0.5) * 0.35;
-      const len = (kind === "pine" ? 74 : 52) * (1 - t * 0.5) * (0.65 + rng() * 0.55);
-      const x2 = p.x + Math.cos(ang) * len, y2 = p.y + Math.sin(ang) * len;
-      const light = kind === "pine" ? 23 + rng() * 15 : 17 + rng() * 13;
-      ctx.strokeStyle = hsl(kind === "pine" ? 100 + rng() * 25 : 128 + rng() * 18, 40 + rng() * 15, light + (t > 0.8 ? 9 : 0));
-      ctx.lineWidth = kind === "pine" ? 6.6 : 7.4;
-      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(x2, y2); ctx.stroke();
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    for (let t = 0; t <= 1.01; t += 0.05) { const p = mainStem(t); t === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y); }
+    ctx.stroke();
+    ctx.lineWidth = 4;
+    for (const sb of subBranches) {
+      ctx.beginPath(); ctx.moveTo(sb.sx, sb.sy); ctx.lineTo(sb.ex, sb.ey); ctx.stroke();
     }
+    // Agulhas naturais irradiando do eixo principal e de todos os sub-ramos
+    const drawNeedles = (sx: number, sy: number, ex: number, ey: number, count: number, nLen: number) => {
+      const bAng = Math.atan2(ey - sy, ex - sx);
+      for (let i = 0; i < count; i++) {
+        const u = Math.pow(rng(), 0.82);
+        const px = sx + (ex - sx) * u, py = sy + (ey - sy) * u;
+        const side = rng() < 0.5 ? -1 : 1;
+        const ang = bAng + side * (0.55 + rng() * 0.72) * (1 - u * 0.35);
+        const len = nLen * (1 - u * 0.45) * (0.6 + rng() * 0.65);
+        const hue = isPine ? 92 + rng() * 30 : 124 + rng() * 24;
+        const sat = 34 + rng() * 18;
+        const lig = (isPine ? 19 : 15) + rng() * 16 + (u > 0.72 ? 8 : 0);
+        ctx.strokeStyle = hsl(hue, sat, lig);
+        ctx.lineWidth = isPine ? 4.4 : 4.8;
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + Math.cos(ang) * len, py + Math.sin(ang) * len); ctx.stroke();
+      }
+    };
+    drawNeedles(S * 0.5, S - 14, S * 0.5, 22, 320, isPine ? 68 : 54);
+    for (const sb of subBranches) drawNeedles(sb.sx, sb.sy, sb.ex, sb.ey, 68, isPine ? 54 : 44);
   } else if (kind === "fern") {
     ctx.strokeStyle = hsl(95, 40, 22);
     ctx.lineWidth = 5;

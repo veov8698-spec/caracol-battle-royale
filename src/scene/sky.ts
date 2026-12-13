@@ -94,35 +94,129 @@ export function bakeEnvironmentFromEquirect(renderer: THREE.WebGLRenderer, tex: 
   return rt.texture;
 }
 
-export function farTerrainMaterial() {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, envMapIntensity: 0.35 });
+export function farTerrainMaterial(rockMap?: THREE.Texture, grassMap?: THREE.Texture) {
+  // fog:false evita dupla névoa lavada nas montanhas — aplicamos perspectiva aérea alpina cinematográfica única!
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, fog: false });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = SHARED.uTime;
     shader.uniforms.uHorizon = { value: HORIZON };
+    shader.uniforms.uHasTex = { value: rockMap && grassMap ? 1 : 0 };
+    if (rockMap) shader.uniforms.tFarRock = { value: rockMap };
+    if (grassMap) shader.uniforms.tFarGrass = { value: grassMap };
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vWP2; varying vec3 vWN2;")
       .replace("#include <project_vertex>", "#include <project_vertex>\nvWP2 = (modelMatrix*vec4(transformed,1.0)).xyz; vWN2 = normalize(mat3(modelMatrix)*objectNormal);");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\nvarying vec3 vWP2; varying vec3 vWN2; uniform float uTime; uniform vec3 uHorizon;\n${NOISE_GLSL}`)
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec3 vWP2; varying vec3 vWN2; uniform float uTime; uniform vec3 uHorizon; uniform float uHasTex;
+        ${rockMap ? "uniform sampler2D tFarRock;" : ""}
+        ${grassMap ? "uniform sampler2D tFarGrass;" : ""}
+        ${NOISE_GLSL}`
+      )
       .replace(
         "#include <color_fragment>",
         `#include <color_fragment>
         {
-          vec2 q = vWP2.xz*0.0022 + vec2(uTime*0.003, uTime*0.001);
-          float cs = fbm5(q*1.4);
-          float sh = smoothstep(0.45, 0.7, cs);
-          float detail = fbm5(vWP2.xz*0.045) * 0.55 + fbm5(vWP2.xz*0.18) * 0.35 + fbm5(vWP2.xz*0.55) * 0.2;
-          float ridge = smoothstep(0.35, 0.72, abs(detail - 0.5) * 2.0);
-          diffuseColor.rgb *= (0.58 + 0.78 * detail) * mix(1.0, 0.76, ridge * 0.45);
-          diffuseColor.rgb *= mix(0.62, 1.08, sh);
-          // Sombreamento topográfico + perspectiva aérea realista até o horizonte
-          float slopeShade = clamp(dot(normalize(vWN2), normalize(vec3(-0.7, 0.45, 0.45))) * 0.45 + 0.58, 0.32, 1.12);
-          diffuseColor.rgb *= slopeShade;
+          vec3 wn = normalize(vWN2);
+          float h = vWP2.y;
+          float slope = 1.0 - clamp(wn.y, 0.0, 1.0);
+          float nMacro = fbm5(vWP2.xz * 0.012);
+          float nMid   = fbm5(vWP2.xz * 0.048);
+          float nFine  = fbm5(vWP2.xz * 0.16);
+          float strata = 0.5 + 0.5 * sin(h * 0.52 + nMacro * 6.5 + nMid * 2.2);
+
+          // Textura real de rocha e mata alpina projetada no espaço do mundo
+          vec3 rockTex = vec3(0.55);
+          vec3 forestTex = vec3(0.55);
+          ${
+            rockMap
+              ? `vec3 rx = texture2D(tFarRock, vec2(vWP2.z * 0.032, vWP2.y * 0.042)).rgb;
+                 vec3 rz = texture2D(tFarRock, vec2(vWP2.x * 0.032, vWP2.y * 0.042)).rgb;
+                 vec3 ry = texture2D(tFarRock, vWP2.xz * 0.028).rgb;
+                 vec3 bw = abs(wn); bw /= (bw.x + bw.y + bw.z + 1e-4);
+                 rockTex = rx * bw.x + ry * bw.y + rz * bw.z;`
+              : ""
+          }
+          ${grassMap ? `forestTex = texture2D(tFarGrass, vWP2.xz * 0.035).rgb;` : ""}
+
+          // Biomas alpinos cinematográficos: floresta profunda -> penhascos de granito -> cristas nevadas
+          vec3 deepPine = mix(vec3(0.045, 0.105, 0.055), vec3(0.11, 0.18, 0.075), nMid) * mix(vec3(0.65), forestTex * 1.65, uHasTex * 0.72);
+          vec3 granite  = mix(vec3(0.14, 0.15, 0.17), vec3(0.32, 0.29, 0.25), strata * 0.65 + nMid * 0.35) * mix(vec3(0.7), rockTex * 1.75, uHasTex * 0.85);
+          granite *= 0.68 + 0.55 * nFine;
+
+          float rockMask = clamp(smoothstep(0.16, 0.44, slope) + smoothstep(32.0, 74.0, h + (nMacro - 0.5) * 26.0) * 0.78, 0.0, 1.0);
+          vec3 col = mix(deepPine, granite, rockMask);
+
+          // Bolsões naturais de neve apenas nas cristas e patamares mais altos (nunca parede branca chapada)
+          float snowAlt = smoothstep(66.0, 108.0, h + (nMacro - 0.5) * 28.0);
+          float snowLedge = smoothstep(0.46, 0.18, slope) * (0.55 + 0.45 * nMid);
+          float snowMask = clamp(snowAlt * snowLedge * 1.35, 0.0, 0.92);
+          vec3 snowCol = mix(vec3(0.62, 0.72, 0.86), vec3(0.96, 0.92, 0.85), clamp(dot(wn, normalize(vec3(-0.75, 0.45, 0.48))) * 0.5 + 0.5, 0.0, 1.0));
+          col = mix(col, snowCol, snowMask);
+
+          // Relevo topográfico cinematográfico: encostas ao sol douradas vs sombras azul-ardósia frias
+          vec3 sunD = normalize(vec3(-0.76, 0.38, 0.52));
+          float sunFace = clamp(dot(wn, sunD), 0.0, 1.0);
+          vec3 sunTint = mix(vec3(0.50, 0.62, 0.82), vec3(1.18, 1.02, 0.84), smoothstep(0.0, 0.75, sunFace));
+          // Sombras de nuvens passando suavemente pelas montanhas
+          float cloudSh = mix(0.62, 1.08, smoothstep(0.38, 0.68, fbm5(vWP2.xz * 0.0024 + vec2(uTime * 0.002, uTime * 0.0008))));
+          col *= sunTint * cloudSh;
+
+          // Perspectiva aérea alpina azul-dourada controlada (preserva textura e contraste das cristas!)
           float dCam = length(vWP2.xz - cameraPosition.xz);
-          float aerial = smoothstep(95.0, 680.0, dCam) * (1.0 - smoothstep(40.0, 240.0, vWP2.y) * 0.25);
-          diffuseColor.rgb = mix(diffuseColor.rgb, uHorizon * vec3(0.78, 0.85, 0.96), clamp(aerial * 0.78, 0.0, 0.78));
+          float aerial = smoothstep(130.0, 560.0, dCam) * (1.0 - smoothstep(45.0, 170.0, h) * 0.35);
+          vec3 hazeCol = mix(vec3(0.36, 0.47, 0.62), uHorizon * vec3(0.84, 0.88, 0.94), 0.45);
+          diffuseColor.rgb = mix(col, hazeCol, clamp(aerial * 0.54, 0.0, 0.54));
         }`
       );
   };
+  m.customProgramCacheKey = () => "far_terrain_cine_v2";
+  return m;
+}
+
+/** Material cinematográfico texturizado para árvores distantes nas montanhas (substitui esferas/cones lisos) */
+export function farFoliageMaterial() {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, fog: false });
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uHorizon = { value: HORIZON };
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vFWP; varying vec3 vFWN;")
+      .replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+        {
+          #ifdef USE_INSTANCING
+            mat4 mw = modelMatrix * instanceMatrix;
+          #else
+            mat4 mw = modelMatrix;
+          #endif
+          vFWP = (mw * vec4(transformed, 1.0)).xyz;
+          vFWN = normalize(mat3(mw) * objectNormal);
+        }`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\nvarying vec3 vFWP; varying vec3 vFWN; uniform vec3 uHorizon;\n${NOISE_GLSL}`)
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+        {
+          // Textura procedural de aglomerados de folhagem para quebrar silhuetas lisas
+          float cl1 = fbm5(vFWP.xz * 0.45 + vec2(vFWP.y * 0.35));
+          float cl2 = fbm5(vFWP.xz * 1.35 - vec2(vFWP.y * 0.85));
+          float leafTex = mix(0.54, 1.24, cl1 * 0.6 + cl2 * 0.4);
+          vec3 wn = normalize(vFWN);
+          float sunFace = clamp(dot(wn, normalize(vec3(-0.76, 0.42, 0.50))) * 0.5 + 0.5, 0.0, 1.0);
+          vec3 grade = mix(vec3(0.56, 0.68, 0.80), vec3(1.12, 1.00, 0.82), sunFace);
+          vec3 col = diffuseColor.rgb * leafTex * grade;
+          float dCam = length(vFWP.xz - cameraPosition.xz);
+          float aerial = smoothstep(130.0, 560.0, dCam);
+          vec3 hazeCol = mix(vec3(0.34, 0.45, 0.60), uHorizon * vec3(0.84, 0.88, 0.94), 0.42);
+          diffuseColor.rgb = mix(col, hazeCol, clamp(aerial * 0.56, 0.0, 0.56));
+        }`
+      );
+  };
+  m.customProgramCacheKey = () => "far_foliage_cine_v2";
   return m;
 }

@@ -1624,8 +1624,8 @@ export class Snail {
       if (input && this.mode === "walk" && input.boost && this.dashCd <= 0 && canMove && (dirx || dirz) && !this.onWall) {
         this.dash = 0.32;
         this.dashCd = 1.8 / Math.max(0.4, settings.impulse);
-        const dy = Math.max(ctx.env.groundHeight(px, pz) + 0.02, body.position.y - this.R);
-        ctx.fx.dirt(_v.set(px, dy, pz), tr.sand > 0.4 ? "sand" : tr.mud > 0.3 ? "mud" : "leaf", 0.9, 6);
+        const dy = Math.max(ctx.env.groundHeight(px, pz) + 0.015, body.position.y - this.R);
+        ctx.fx.puff(_v.set(px, dy, pz), _v2.set(0, 0.22, 0), 0.05, 1.8, 0xa89474, 0.22, 0.45, 2.2);
         sfx.squelch();
       }
       if (this.jumpPre > 0) {
@@ -1633,8 +1633,8 @@ export class Snail {
         if (this.jumpPre <= 0) {
           body.velocity.y = 2.45 * Math.sqrt(settings.impulse) * (1 - tr.mud * 0.15);
           this.squashV += 1.4;
-          const dy = Math.max(ctx.env.groundHeight(px, pz) + 0.02, body.position.y - this.R);
-          ctx.fx.dirt(_v.set(px, dy, pz), tr.sand > 0.4 ? "sand" : tr.mud > 0.3 ? "mud" : "leaf", 1.0, 6);
+          const dy = Math.max(ctx.env.groundHeight(px, pz) + 0.015, body.position.y - this.R);
+          ctx.fx.puff(_v.set(px, dy, pz), _v2.set(0, 0.25, 0), 0.055, 2.0, 0xa89474, 0.24, 0.48, 2.2);
           sfx.thud(0.35);
         }
       }
@@ -1683,8 +1683,8 @@ export class Snail {
 
     if (!this.wasGrounded && this.grounded && this.lastVy < -2.2 && !this.onWall) {
       const p = clamp(-this.lastVy / 8, 0.2, 1.4);
-      const dy = Math.max(ctx.env.groundHeight(body.position.x, body.position.z) + 0.02, body.position.y - this.R);
-      ctx.fx.dirt(_v.set(body.position.x, dy, body.position.z), tr.sand > 0.4 ? "sand" : tr.mud > 0.3 ? "mud" : "leaf", 0.8 + p * 1.1, 8);
+      const dy = Math.max(ctx.env.groundHeight(body.position.x, body.position.z) + 0.015, body.position.y - this.R);
+      ctx.fx.puff(_v.set(body.position.x, dy, body.position.z), _v2.set(0, 0.2 + p * 0.25, 0), 0.06, 2.2, 0xa89474, 0.28, 0.55, 2.2);
       if (this === ctx.player || ctx.camera.position.distanceToSquared(body.position) < 20 * 20) sfx.thud(p * 0.7);
       this.squashV -= 2.2 * p;
       this.shellSwayV.x += 1.4 * p;
@@ -1968,9 +1968,8 @@ export class Snail {
         this.stampT = 0.03;
         const depth = 0.18 + tr.mud * 0.6 + tr.sand * 0.3 + tr.water * 0.2;
         env.stamp(b.position.x, b.position.z, this.R * 0.5, depth, 0.7);
-        if (spd > 2 && Math.random() < dt * 20) {
-          const dir = _v3.set(-b.velocity.x, 0, -b.velocity.z).normalize();
-          ctx.fx.dirt(_v.set(b.position.x, gh + 0.04, b.position.z), tr.sand > 0.4 ? "sand" : tr.mud > 0.3 ? "mud" : "leaf", 1.2 + spd * 0.25, 1 + Math.floor(spd / 5), dir);
+        if (spd > 2.2 && Math.random() < dt * 14) {
+          ctx.fx.puff(_v.set(b.position.x, gh + 0.02, b.position.z), _v2.set(-b.velocity.x * 0.12, 0.18, -b.velocity.z * 0.12), 0.045, 2.0, 0xa89474, 0.18, 0.48, 2.2);
         }
       }
       return;
@@ -1983,13 +1982,6 @@ export class Snail {
         const depth = 0.06 + tr.mud * 0.55 + tr.sand * 0.28 + tr.water * 0.15;
         for (const off of [-0.5, -0.25, 0.05, 0.35]) {
           env.stamp(b.position.x + sx * off * S, b.position.z + sz * off * S, 0.13 * S * (off > 0.2 ? 0.85 : 1), depth, 0.9);
-        }
-        if (spd > 0.5 && Math.random() < dt * 8 * (tr.mud + tr.sand)) {
-          const side = Math.random() < 0.5 ? -1 : 1;
-          const dxp = b.position.x + sx * -0.2 * S + sz * side * 0.2 * S;
-          const dzp = b.position.z + sz * -0.2 * S - sx * side * 0.2 * S;
-          _v.set(dxp, env.groundHeight(dxp, dzp) + 0.04, dzp);
-          ctx.fx.dirt(_v, tr.sand > tr.mud ? "sand" : "mud", 0.6, 2);
         }
       }
       if (spd > 0.1 && !this.climbing) {

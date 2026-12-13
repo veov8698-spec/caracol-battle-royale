@@ -133,7 +133,7 @@ export function createForest(mats: ForestMats) {
       fol.customDepthMaterial = new THREE.MeshDepthMaterial({
         depthPacking: THREE.RGBADepthPacking,
         map: folMat.map,
-        alphaTest: 0.36,
+        alphaTest: 0.28,
       });
     }
     trunk.name = `tronco-${k}-${vi}-L${lod}`;
@@ -164,12 +164,25 @@ export function createForest(mats: ForestMats) {
     );
     slot.mesh.setMatrixAt(idx, m);
     slot.fol.setMatrixAt(idx, m);
-    const kb = rr(rng, 0.8, 1.12);
-    slot.mesh.setColorAt(idx, col.setRGB(kb, kb * rr(rng, 0.96, 1.04), kb * rr(rng, 0.92, 1.03)).clone());
-    // variação de folhagem: verdes, amarelados e escurecidos
-    const k2 = rr(rng, 0.82, 1.12);
-    const warm = rng() < 0.12 ? 1 : 0;
-    slot.fol.setColorAt(idx, new THREE.Color().setRGB(k2 * (1 + warm * 0.28 + rr(rng, -0.05, 0.05)), k2 * (1 + rr(rng, -0.05, 0.06)), k2 * (1 - warm * 0.35 + rr(rng, -0.05, 0.05))));
+    const kb = rr(rng, 0.72, 0.98);
+    slot.mesh.setColorAt(idx, col.setRGB(kb, kb * rr(rng, 0.95, 1.02), kb * rr(rng, 0.90, 0.98)).clone());
+    // Composição cinematográfica de cores por espécie e indivíduo (verdes-pinho frios, olivas douradas e toques âmbar)
+    const k2 = rr(rng, 0.74, 1.12);
+    const roll = rng();
+    if (c.kind === "spruce") {
+      slot.fol.setColorAt(idx, new THREE.Color().setRGB(k2 * rr(rng, 0.68, 0.88), k2 * rr(rng, 0.86, 1.04), k2 * rr(rng, 0.84, 1.08)));
+    } else if (c.kind === "pine") {
+      slot.fol.setColorAt(idx, new THREE.Color().setRGB(k2 * rr(rng, 0.84, 1.08), k2 * rr(rng, 0.90, 1.06), k2 * rr(rng, 0.66, 0.86)));
+    } else if (roll < 0.16) {
+      // Toque sutil dourado/âmbar de fim de tarde para quebrar monotonia verde
+      slot.fol.setColorAt(idx, new THREE.Color().setRGB(k2 * rr(rng, 1.24, 1.48), k2 * rr(rng, 0.88, 1.04), k2 * rr(rng, 0.42, 0.58)));
+    } else if (roll < 0.44) {
+      // Oliva quente ensolarado
+      slot.fol.setColorAt(idx, new THREE.Color().setRGB(k2 * rr(rng, 0.98, 1.18), k2 * rr(rng, 0.96, 1.12), k2 * rr(rng, 0.56, 0.74)));
+    } else {
+      // Verde-floresta profundo rico
+      slot.fol.setColorAt(idx, new THREE.Color().setRGB(k2 * rr(rng, 0.72, 0.92), k2 * rr(rng, 0.88, 1.06), k2 * rr(rng, 0.64, 0.82)));
+    }
     slot.mesh.count++;
     slot.fol.count++;
     regCount++;
@@ -294,8 +307,18 @@ export function createForest(mats: ForestMats) {
         q.setFromEuler(new THREE.Euler(0, rng() * 6.28, 0));
         m.compose(new THREE.Vector3(it.x, H(it.x, it.z) - 0.3, it.z), q, new THREE.Vector3(it.w, it.h, it.w));
         im.setMatrixAt(i, m);
-        const k = rr(rng, 0.75, 1.3);
-        im.setColorAt(i, new THREE.Color().setRGB(k * rr(rng, 0.9, 1.1), k * rr(rng, 0.95, 1.1), k * rr(rng, 0.85, 1.1)));
+        const k = rr(rng, 0.68, 1.24);
+        const fRoll = rng();
+        if (vi === 2 && fRoll < 0.22) {
+          // Árvores douradas/cobre esparsas nas encostas
+          im.setColorAt(i, new THREE.Color().setRGB(k * rr(rng, 1.35, 1.65), k * rr(rng, 0.88, 1.08), k * rr(rng, 0.42, 0.58)));
+        } else if (vi < 2) {
+          // Coníferas alpinas verde-azulado profundo e cedro escuro
+          im.setColorAt(i, new THREE.Color().setRGB(k * rr(rng, 0.66, 0.92), k * rr(rng, 0.86, 1.08), k * rr(rng, 0.82, 1.12)));
+        } else {
+          // Folhosas oliva-escuro / musgo
+          im.setColorAt(i, new THREE.Color().setRGB(k * rr(rng, 0.82, 1.12), k * rr(rng, 0.88, 1.10), k * rr(rng, 0.58, 0.78)));
+        }
       });
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;

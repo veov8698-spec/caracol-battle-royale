@@ -3,7 +3,7 @@ import * as CANNON from "cannon-es";
 import * as TX from "../scene/textures";
 import { SHARED, resetMaterials, pbrMaterial, patchMaterial, terrainMaterial, foliageMaterial } from "../scene/materials";
 import { H, HOUSE, HOUSE_GROUND, streamZ, streamHalfW, waterY, pathDist, buildNearTerrain, buildFarTerrain, PUDDLES, forestness, NEAR_SIZE } from "../scene/terrain";
-import { createSky, bakeEnvironment, bakeEnvironmentFromEquirect, farTerrainMaterial, SUN_DIR as FARM_SUN_DIR, HORIZON } from "../scene/sky";
+import { createSky, bakeEnvironment, bakeEnvironmentFromEquirect, farTerrainMaterial, farFoliageMaterial, SUN_DIR as FARM_SUN_DIR, HORIZON } from "../scene/sky";
 import { buildHouse } from "../scene/house";
 import { createForest } from "../scene/forest";
 import { createGrass, createFlowers, createLitter, createRocks } from "../scene/flora";
@@ -277,16 +277,16 @@ export class Env {
     const fenceX = fenceWood(wood1, "cerca-travessa", 0);
 
     const barkMat = (set: TX.PBRSet, name: string, mpt: number, moss = 0.12) => {
-      const m = pbrMaterial(name, "casca", set, mpt, { normalScale: 1.4, vertexColors: true, viewDist: 2.5, roughness: 0.94 });
-      m.envMapIntensity = 0.34;
-      patchMaterial(m, { weather: { mossH: 1.4, mossUp: 0.05, damp: 0.5, stain: 0, instanceBase: true, mossAmount: moss } });
+      const m = pbrMaterial(name, "casca", set, mpt, { normalScale: 2.1, vertexColors: true, viewDist: 2.5, roughness: 0.94 });
+      m.envMapIntensity = 0.26;
+      patchMaterial(m, { weather: { mossH: 1.5, mossUp: 0.08, damp: 0.62, stain: 0.18, instanceBase: true, mossAmount: moss } });
       return m;
     };
     const bark = {
-      oak: barkMat(barkOak, "casca-carvalho", 0.85),
-      pine: barkMat(barkPine, "casca-pinheiro", 0.95, 0.05),
-      birch: barkMat(barkBirch, "casca-betula", 0.85, 0.0),
-      ancient: barkMat(barkAncient, "casca-ancestral", 1.05, 0.25),
+      oak: barkMat(barkOak, "casca-carvalho", 0.65),
+      pine: barkMat(barkPine, "casca-pinheiro", 0.72, 0.06),
+      birch: barkMat(barkBirch, "casca-betula", 0.65, 0.04),
+      ancient: barkMat(barkAncient, "casca-ancestral", 0.82, 0.28),
     };
 
     const foliage = {
@@ -300,7 +300,7 @@ export class Env {
       fern: foliageMaterial(leaf.fern, { trans: 0.32, sway: 0.7, alphaTest: 0.30 }),
     };
 
-    const farMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+    const farMat = farFoliageMaterial();
     const rockMat = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0 });
     patchMaterial(rockMat, { triplanar: { tex: rockT.map, metersPerTile: 1.15, bump: 1.15 }, weather: { mossH: 0.5, mossUp: 0.75, damp: 0.5, stain: 0, instanceBase: true, wet: true, mossAmount: 0.0 } });
 
@@ -347,7 +347,7 @@ export class Env {
     nearT.userData.kind = "ground";
     nearT.layers.enable(1);
 
-    const farT = new THREE.Mesh(buildFarTerrain(128), farTerrainMaterial());
+    const farT = new THREE.Mesh(buildFarTerrain(160), farTerrainMaterial(rockT.map, grassT.map));
     farT.name = "montanhas";
     scene.add(nearT, farT);
     this.solids.push(nearT);
