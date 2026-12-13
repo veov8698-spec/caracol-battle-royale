@@ -43,6 +43,22 @@ export type KillInfo = {
   ram?: boolean;
 };
 
+export type ProjectileSpawn = {
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  gravity: number;
+  drag: number;
+  maxLife: number;
+  width: number;
+  headLen: number;
+  tailLife: number;
+  color: number;
+  owner: Snail;
+  wtype: WeaponType;
+  spec: { dmg: number; impulse: number };
+  isAiming: boolean;
+};
+
 export interface Ctx {
   fx: FX;
   env: Env;
@@ -56,6 +72,7 @@ export interface Ctx {
   time: number;
   raycast(o: THREE.Vector3, d: THREE.Vector3, exclude?: Snail, max?: number): Hit | null;
   raycastEnv(o: THREE.Vector3, d: THREE.Vector3, max?: number): Hit | null;
+  spawnProjectile(p: ProjectileSpawn): void;
   shake(a: number): void;
   onKill(info: KillInfo): void;
   hitMarker(kill: boolean, zone: "body" | "head" | "shell", point: THREE.Vector3, dmg: number, victim: Snail): void;
@@ -986,17 +1003,49 @@ export class Snail {
     }
 
     const mulSpread = (1 + this.speed * 0.1 + (this.heat > 0.8 ? 0.5 : 0)) * accuracy;
+    // Parâmetros balísticos reais por arma: velocidade, gravidade, arrasto e rastro luminoso curvo
+    const bSpeed = this.wtype === "sniper" ? 72 : this.wtype === "assault" ? 48 : this.wtype === "mg" ? 44 : 36;
+    const bGrav = this.wtype === "sniper" ? 6.6 : this.wtype === "assault" ? 9.4 : this.wtype === "mg" ? 10.2 : 12.2;
+    const bDrag = this.wtype === "sniper" ? 0.008 : this.wtype === "assault" ? 0.015 : this.wtype === "mg" ? 0.018 : 0.042;
+    const bTail = this.wtype === "sniper" ? 0.34 : this.wtype === "assault" ? 0.22 : this.wtype === "mg" ? 0.20 : 0.17;
+    const bWidth = this.wtype === "sniper" ? 0.0044 : this.wtype === "shotgun" ? 0.0024 : 0.0032;
+    const bHeadLen = this.wtype === "sniper" ? 0.14 : this.wtype === "shotgun" ? 0.06 : 0.10;
+    const bColor = this.wtype === "sniper" ? 0xfff0b8 : this.wtype === "shotgun" ? 0xff9840 : 0xffcc68;
+
+    // Compensação suave de mira (zeroing) em curta/média distância mantendo queda balística real e visível
+    let zeroLift = 0;
+    if (aimPoint) {
+      const aimDist = Math.min(26, mp.distanceTo(aimPoint));
+      if (aimDist > 1.2) {
+        const flightT = aimDist / bSpeed;
+        zeroLift = (0.5 * bGrav * flightT * flightT) / aimDist * 0.68;
+      }
+    }
+
     for (let p = 0; p < spec.pellets; p++) {
       const d = baseDir.clone();
+      d.y += zeroLift;
       const sp = spec.spread * mulSpread;
       d.x += (Math.random() - 0.5) * 2 * sp;
       d.y += (Math.random() - 0.5) * 2 * sp;
       d.z += (Math.random() - 0.5) * 2 * sp;
       d.normalize();
-      const hit = ctx.raycast(mp, d, this, 150);
-      const end = hit ? hit.point : mp.clone().addScaledVector(d, 120);
-      ctx.fx.tracer(mp, end, spec.tracerSpeed, spec.pellets > 1 ? 0.24 : this.wtype === "sniper" ? 0.52 : 0.38, spec.pellets > 1 ? 0.0014 : this.wtype === "sniper" ? 0.0024 : 0.0018);
-      if (hit) this.applyHit(ctx, hit, d, spec, isAiming);
+      const spd = this.wtype === "shotgun" ? bSpeed * (0.88 + Math.random() * 0.24) : bSpeed;
+      ctx.spawnProjectile({
+        pos: mp.clone(),
+        vel: d.multiplyScalar(spd),
+        gravity: bGrav,
+        drag: bDrag,
+        maxLife: this.wtype === "shotgun" ? 1.4 : 3.2,
+        width: bWidth,
+        headLen: bHeadLen,
+        tailLife: bTail,
+        color: bColor,
+        owner: this,
+        wtype: this.wtype,
+        spec: { dmg: spec.dmg, impulse: spec.impulse },
+        isAiming,
+      });
     }
 
     if (this === ctx.player || distCam < 16) {

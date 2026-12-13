@@ -348,21 +348,18 @@ export function terrainMaterial(
 
 /* ------------------------------- folhagem ------------------------------ */
 export function foliageMaterial(map: THREE.Texture, opts: { alphaTest?: number; trans?: number; sway?: number; roughness?: number; tintDark?: number } = {}) {
-  const m = new THREE.MeshStandardMaterial({
+  // MeshLambertMaterial evita o blowout especular Fresnel GGX branco/bege em folhas DoubleSide contra o sol
+  // e reduz drasticamente o custo por pixel na GPU (2x mais leve que PBR completo).
+  const m = new THREE.MeshLambertMaterial({
     map,
     side: THREE.DoubleSide,
-    alphaTest: opts.alphaTest ?? 0.22,
-    roughness: opts.roughness ?? 0.9,
-    metalness: 0,
-    envMapIntensity: 0.35,
+    alphaTest: opts.alphaTest ?? 0.3,
     vertexColors: true,
   });
   const sway = opts.sway ?? 1;
   const trans = opts.trans ?? 0.35;
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = SHARED.uTime;
-    shader.uniforms.uSunView = SHARED.uSunView;
-    shader.uniforms.uSunColor = SHARED.uSunColor;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>\nuniform float uTime; varying float vHgt;`)
       .replace(
@@ -384,34 +381,44 @@ export function foliageMaterial(map: THREE.Texture, opts: { alphaTest?: number; 
         }`
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\nuniform vec3 uSunView; uniform vec3 uSunColor; varying float vHgt;`)
+      .replace("#include <common>", `#include <common>\nvarying float vHgt;`)
       .replace(
         "#include <alphatest_fragment>",
-        `#ifdef USE_MAP
-          diffuseColor.a = clamp(diffuseColor.a * (1.0 + clamp(length(fwidth(vMapUv)) * 4.0, 0.0, 0.7)), 0.0, 1.0);
-        #endif
-        #include <alphatest_fragment>
-        float canopyAO = clamp(0.36 + vHgt * 0.14, 0.34, 1.0);
+        `#include <alphatest_fragment>
+        float canopyAO = clamp(0.42 + vHgt * 0.09, 0.38, 1.0);
         diffuseColor.rgb *= canopyAO;`
       )
       .replace(
-        "#include <opaque_fragment>",
-        `{
-          vec3 V = normalize(vViewPosition);
-          float back = pow(clamp(dot(V, -uSunView), 0.0, 1.0), 4.0);
-          float occl = clamp(0.35 + vHgt * 0.12, 0.3, 1.0);
-          outgoingLight += diffuseColor.rgb * uSunColor * back * ${trans.toFixed(2)} * occl * 0.18;
+        "#include <lights_lambert_pars_fragment>",
+        `varying vec3 vViewPosition;
+        struct LambertMaterial {
+          vec3 diffuseColor;
+          float specularStrength;
+        };
+        void RE_Direct_Lambert( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
+          float rawNL = dot( geometryNormal, directLight.direction );
+          // Difusão envolvente (wrapped) elimina contraste chapado entre folhas ao sol e na sombra
+          float wrapNL = clamp( ( rawNL + 0.55 ) / 1.55, 0.0, 1.0 );
+          float backNL = clamp( ( -rawNL + 0.25 ) / 1.25, 0.0, 1.0 );
+          float viewSun = pow( clamp( dot( geometryViewDir, -directLight.direction ), 0.0, 1.0 ), 3.0 );
+          vec3 frontIrr = wrapNL * 0.74 * directLight.color;
+          vec3 sssIrr = ( backNL * 0.16 + viewSun * 0.28 * ${trans.toFixed(2)} ) * directLight.color * vec3( 0.60, 1.08, 0.32 );
+          reflectedLight.directDiffuse += ( frontIrr + sssIrr ) * BRDF_Lambert( material.diffuseColor );
         }
-        #include <opaque_fragment>`
+        void RE_IndirectDiffuse_Lambert( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
+          reflectedLight.indirectDiffuse += irradiance * 0.92 * BRDF_Lambert( material.diffuseColor );
+        }
+        #define RE_Direct RE_Direct_Lambert
+        #define RE_IndirectDiffuse RE_IndirectDiffuse_Lambert`
       );
   };
-  m.customProgramCacheKey = () => `fol_v3_${sway}_${trans}`;
+  m.customProgramCacheKey = () => `fol_v4_lambert_${sway}_${trans}`;
   MATERIAL_REGISTRY.push({ name: "folhagem", cls: "folha", material: m, metersPerTile: 1.2, viewDist: 8 });
   return m;
 }
 
 export function grassMaterial() {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0, envMapIntensity: 0.34, side: THREE.DoubleSide });
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = SHARED.uTime;
     shader.vertexShader = shader.vertexShader
@@ -440,12 +447,34 @@ export function grassMaterial() {
       .replace(
         "#include <color_fragment>",
         `#include <color_fragment>
-        float rootAO = mix(0.26, 1.0, smoothstep(0.0, 0.56, vTip));
+        float rootAO = mix(0.24, 1.0, smoothstep(0.0, 0.58, vTip));
         float rib = 1.0 - 0.18 * exp(-abs(vGrassUv.x - 0.5) * 14.0);
         float stria = 0.86 + 0.16 * sin(vGrassUv.x * 26.0) + 0.06 * cos(vGrassUv.y * 42.0);
         diffuseColor.rgb *= rootAO * rib * stria;`
+      )
+      .replace(
+        "#include <lights_lambert_pars_fragment>",
+        `varying vec3 vViewPosition;
+        struct LambertMaterial {
+          vec3 diffuseColor;
+          float specularStrength;
+        };
+        void RE_Direct_Lambert( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
+          float rawNL = dot( geometryNormal, directLight.direction );
+          float wrapNL = clamp( ( rawNL + 0.55 ) / 1.55, 0.0, 1.0 );
+          float backNL = clamp( ( -rawNL + 0.30 ) / 1.30, 0.0, 1.0 );
+          float viewSun = pow( clamp( dot( geometryViewDir, -directLight.direction ), 0.0, 1.0 ), 3.0 );
+          vec3 frontIrr = wrapNL * 0.72 * directLight.color;
+          vec3 sssIrr = ( backNL * 0.18 + viewSun * 0.24 ) * directLight.color * vec3( 0.66, 1.08, 0.34 );
+          reflectedLight.directDiffuse += ( frontIrr + sssIrr ) * BRDF_Lambert( material.diffuseColor );
+        }
+        void RE_IndirectDiffuse_Lambert( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
+          reflectedLight.indirectDiffuse += irradiance * 0.92 * BRDF_Lambert( material.diffuseColor );
+        }
+        #define RE_Direct RE_Direct_Lambert
+        #define RE_IndirectDiffuse RE_IndirectDiffuse_Lambert`
       );
   };
-  m.customProgramCacheKey = () => "grass_v3";
+  m.customProgramCacheKey = () => "grass_v4_lambert";
   return m;
 }

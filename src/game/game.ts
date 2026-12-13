@@ -2,7 +2,7 @@ import * as THREE from "three";
 import * as CANNON from "cannon-es";
 import { Env, SIZE, SUN_DIR } from "./env";
 import { FX } from "./fx";
-import { Snail, Ctx, Hit, Input, KillInfo, S } from "./snail";
+import { Snail, Ctx, Hit, Input, KillInfo, ProjectileSpawn, S } from "./snail";
 import { Post } from "./post";
 import { api, hud, KillCalloutId, KillEvent, settings, WEAPON_NAMES } from "./store";
 import { initAudio, sfx } from "./audio";
@@ -140,6 +140,12 @@ export class Game {
   perfN = 0;
   perfGood = 0;
   private _im = new THREE.Matrix4();
+  // Pool de projéteis balísticos reais (com gravidade, arrasto, rastro curvo e ricochete)
+  private projectiles: (ProjectileSpawn & { active: boolean; life: number; idx: number; ricocheted: boolean; smokeT: number })[] = [];
+  private pPrev = new THREE.Vector3();
+  private pSeg = new THREE.Vector3();
+  private pDir = new THREE.Vector3();
+  private shadowFrame = 0;
 
   constructor(public container: HTMLElement, public overlay: HTMLElement, cssHost?: HTMLElement) {
     this.cssHost = cssHost ?? overlay;
@@ -150,6 +156,8 @@ export class Game {
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     container.appendChild(this.renderer.domElement);
@@ -202,6 +210,7 @@ export class Game {
       time: 0,
       raycast: (o, d, ex, max) => self.raycast(o, d, ex, max),
       raycastEnv: (o, d, max) => self.raycastEnv(o, d, max),
+      spawnProjectile: (p) => self.spawnProjectile(p),
       shake: (a) => (self.shakeAmt = Math.max(self.shakeAmt, a)),
       onKill: (info) => self.onKill(info),
       hitMarker: (kill, zone, point, dmg, victim) => {
@@ -472,6 +481,7 @@ export class Game {
       this.env.sun.shadow.map?.dispose();
       this.env.sun.shadow.map = null;
     }
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   adaptQuality(rawDt: number) {
@@ -531,6 +541,8 @@ export class Game {
       best = { point: h.point.clone(), normal: this.hitNormal(h), dist: h.distance, kind, snail: sn, zone: h.object.userData.zone, object: h.object };
       break;
     }
+    const obs = this.env.rayObstacles(o, d, best ? best.dist : max);
+    if (obs) best = { point: obs.point, normal: obs.normal, dist: obs.dist, kind: obs.kind, object: this.env.groundMesh };
     const g = this.env.rayGround(o, d, best ? best.dist : max);
     if (g) return { point: g.point, normal: g.normal, dist: g.dist, kind: "ground", object: this.env.groundMesh };
     return best;
@@ -547,9 +559,121 @@ export class Game {
       best = { point: h.point.clone(), normal: this.hitNormal(h), dist: h.distance, kind: this.envKind(h.object), object: h.object };
       break;
     }
+    const obs = this.env.rayObstacles(o, d, best ? best.dist : max);
+    if (obs) best = { point: obs.point, normal: obs.normal, dist: obs.dist, kind: obs.kind, object: this.env.groundMesh };
     const g = this.env.rayGround(o, d, best ? best.dist : max);
     if (g) return { point: g.point, normal: g.normal, dist: g.dist, kind: "ground", object: this.env.groundMesh };
     return best;
+  }
+
+  // ---------- sistema balístico físico (trajetória curva, queda por gravidade e ricochetes) ----------
+  spawnProjectile(p: ProjectileSpawn) {
+    let slot = this.projectiles.find((x) => !x.active);
+    if (!slot) {
+      if (this.projectiles.length < this.fx.nHead) {
+        slot = { ...p, active: true, life: 0, idx: this.projectiles.length, ricocheted: false, smokeT: 0 };
+        this.projectiles.push(slot);
+      } else {
+        slot = this.projectiles[0];
+        Object.assign(slot, p, { active: true, life: 0, ricocheted: false, smokeT: 0 });
+      }
+    } else {
+      Object.assign(slot, p, { active: true, life: 0, ricocheted: false, smokeT: 0 });
+    }
+    this.fx.setBulletHead(slot.idx, slot.pos, slot.vel, slot.width, slot.headLen);
+  }
+
+  clearProjectiles() {
+    for (const p of this.projectiles) {
+      if (p.active) {
+        p.active = false;
+        this.fx.setBulletHead(p.idx, p.pos, p.vel, 0, 0);
+      }
+    }
+  }
+
+  updateProjectiles(dt: number) {
+    if (this.projectiles.length === 0) return;
+    const sub = dt > 0.02 ? 2 : 1;
+    const hdt = dt / sub;
+    const camP = this.camera.position;
+
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const p = this.projectiles[i];
+      if (!p.active) continue;
+      let hitDone = false;
+
+      for (let s = 0; s < sub && p.active; s++) {
+        p.life += hdt;
+        if (p.life >= p.maxLife || p.pos.y < -10) {
+          p.active = false;
+          this.fx.setBulletHead(p.idx, p.pos, p.vel, 0, 0);
+          break;
+        }
+        this.pPrev.copy(p.pos);
+        // Arrasto aerodinâmico + gravidade real
+        const damp = Math.exp(-p.drag * hdt * 2.4);
+        p.vel.multiplyScalar(damp);
+        p.vel.y -= p.gravity * hdt;
+        p.pos.addScaledVector(p.vel, hdt);
+
+        this.pSeg.copy(p.pos).sub(this.pPrev);
+        const segLen = this.pSeg.length();
+        if (segLen < 1e-4) continue;
+        this.pDir.copy(this.pSeg).divideScalar(segLen);
+
+        const hit = this.raycast(this.pPrev, this.pDir, p.owner, segLen + 0.015);
+        if (hit) {
+          this.fx.trailSeg(this.pPrev, hit.point, p.width, p.tailLife, p.color);
+          const speed = p.vel.length();
+          const graze = Math.abs(this.pDir.dot(hit.normal));
+          // Ricochete realista em ângulo rasante sobre pedra ou madeira
+          if (!p.ricocheted && p.wtype !== "shotgun" && (hit.kind === "rock" || hit.kind === "wood") && graze < 0.28 && speed > 18) {
+            p.ricocheted = true;
+            p.vel.reflect(hit.normal).multiplyScalar(0.56);
+            p.vel.x += (Math.random() - 0.5) * 3.5;
+            p.vel.y += 1.2 + Math.random() * 2.0;
+            p.vel.z += (Math.random() - 0.5) * 3.5;
+            p.pos.copy(hit.point).addScaledVector(hit.normal, 0.025);
+            p.spec = { dmg: p.spec.dmg * 0.48, impulse: p.spec.impulse * 0.45 };
+            for (let spk = 0; spk < 5; spk++) {
+              this.fx.spark(
+                hit.point,
+                new THREE.Vector3(
+                  hit.normal.x * 2.2 + (Math.random() - 0.5) * 3.2,
+                  hit.normal.y * 2.2 + 0.8 + Math.random() * 2.0,
+                  hit.normal.z * 2.2 + (Math.random() - 0.5) * 3.2
+                ),
+                0.055,
+                0xffcc66,
+                0.24
+              );
+            }
+            if (camP.distanceToSquared(hit.point) < 26 * 26) sfx.impact(hit.kind === "rock" ? "rock" : "wood");
+            continue;
+          }
+          p.owner.applyHit(this.ctx, hit, this.pDir.clone(), p.spec, p.isAiming);
+          p.active = false;
+          this.fx.setBulletHead(p.idx, hit.point, this.pDir, 0, 0);
+          hitDone = true;
+          break;
+        }
+
+        // Rastro luminoso contínuo que evidencia o arco físico da bala no ar
+        this.fx.trailSeg(this.pPrev, p.pos, p.width, p.tailLife, p.color);
+
+        // Sutil fio de vapor supersônico em tiros de sniper ou disparos próximos à câmera
+        p.smokeT -= hdt;
+        if (p.smokeT <= 0 && (p.wtype === "sniper" || camP.distanceToSquared(p.pos) < 16 * 16)) {
+          p.smokeT = p.wtype === "sniper" ? 0.026 : 0.052;
+          this.fx.puff(p.pos, new THREE.Vector3(0, 0.04, 0), p.wtype === "sniper" ? 0.016 : 0.01, 1.8, 0xd9d4c4, p.wtype === "sniper" ? 0.14 : 0.07, 0.36, 2.2, -0.02);
+        }
+      }
+
+      if (p.active && !hitDone) {
+        this.fx.setBulletHead(p.idx, p.pos, p.vel, p.width, p.headLen);
+      }
+    }
   }
 
   // ---------- eventos / entrada ----------
@@ -694,6 +818,7 @@ export class Game {
       });
       this.env.resetDynamic();
       this.fx.clearAll();
+    this.clearProjectiles();
       this.matchKills = 0;
       this.comboCount = 0;
       this.comboTimer = 0;
@@ -710,6 +835,7 @@ export class Game {
       });
       this.env.resetDynamic();
       this.fx.clearAll();
+    this.clearProjectiles();
       this.yaw = this.controlled().yaw - Math.PI;
       this.matchKills = 0;
       this.comboCount = 0;
@@ -1079,6 +1205,12 @@ export class Game {
     this.post.speed.uniforms.uKillColor.value.copy(this.killFlashCol);
 
     const hasScreenFx = this.zoomK > 0.02 || this.speedFx > 0.01 || this.hurtAmt > 0.01 || this.killFlashAmt > 0.01;
+    // Atualiza o mapa de sombras a cada 2 quadros (Q2/Q3) ou 3 quadros (Q0/Q1), cortando 50-67% do custo de sombra na GPU
+    const shStep = this.qualityLevel >= 2 ? 2 : 3;
+    if (++this.shadowFrame >= shStep) {
+      this.shadowFrame = 0;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
     if (this.post.gtao) this.post.gtao.enabled = settings.post && this.qualityLevel >= 3 && settings.ao;
     this.post.bloom.enabled = settings.post && this.qualityLevel >= 3;
     this.fx.setCamera(this.camera, this.renderer.domElement.height);
@@ -1188,6 +1320,7 @@ export class Game {
     }
     this.updateZone(this.started && hud.phase === "playing" ? dt : 0);
     this.frogs.update(dt, this.time, this.snails.filter((x) => x.alive).map((x) => ({ x: x.body.position.x, z: x.body.position.z })), this.camera.position);
+    this.updateProjectiles(dt);
     this.fx.update(dt);
 
     // ---- efeitos de velocidade e flashes ----

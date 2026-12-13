@@ -231,6 +231,19 @@ export class FX {
   tLen = new Float32Array(110);
   tW = new Float32Array(110);
   tCur = 0;
+  // Rastro balístico contínuo (segmentos luminosos que acompanham o arco físico da bala)
+  nSeg = 420;
+  trailSegs: THREE.InstancedMesh;
+  sA = new Float32Array(420 * 3);
+  sB = new Float32Array(420 * 3);
+  sW = new Float32Array(420);
+  sLife = new Float32Array(420);
+  sMax = new Float32Array(420);
+  sCur = 0;
+  // Núcleo incandescente na ponta dos projéteis físicos ativos
+  nHead = 128;
+  bulletHeads: THREE.InstancedMesh;
+  bulletDirty = false;
   lights: THREE.PointLight[] = [];
   lightI: number[] = [];
   lCur = 0;
@@ -283,6 +296,26 @@ export class FX {
     this.tracers.frustumCulled = false;
     for (let i = 0; i < this.nTr; i++) this.tracers.setMatrixAt(i, _m);
     this.group.add(this.tracers);
+
+    // Segmentos luminosos do arco de trajetória (cilindro fino 5 lados, sem profundidade para brilho fluido)
+    const sg = new THREE.CylinderGeometry(0.45, 0.72, 1, 5, 1, true);
+    sg.rotateX(Math.PI / 2);
+    sg.translate(0, 0, 0.5);
+    const smat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    this.trailSegs = new THREE.InstancedMesh(sg, smat, this.nSeg);
+    this.trailSegs.frustumCulled = false;
+    this.trailSegs.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.nSeg * 3), 3);
+    for (let i = 0; i < this.nSeg; i++) this.trailSegs.setMatrixAt(i, _m);
+    this.group.add(this.trailSegs);
+
+    // Ponta incandescente real do projétil em voo
+    const hg = new THREE.ConeGeometry(0.65, 1, 6);
+    hg.rotateX(Math.PI / 2);
+    const hmat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4.2, 3.1, 1.5), transparent: true, opacity: 0.98, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    this.bulletHeads = new THREE.InstancedMesh(hg, hmat, this.nHead);
+    this.bulletHeads.frustumCulled = false;
+    for (let i = 0; i < this.nHead; i++) this.bulletHeads.setMatrixAt(i, _m);
+    this.group.add(this.bulletHeads);
 
     for (let i = 0; i < 4; i++) {
       const l = new THREE.PointLight(0xffb462, 0, 11, 2);
@@ -463,6 +496,33 @@ export class FX {
     this.tSpeed[i] = speed;
     this.tLen[i] = len;
     this.tW[i] = width;
+  }
+
+  /** Registra um trecho do arco balístico curvo (desvanece suavemente deixando rastro contínuo visível) */
+  trailSeg(a: THREE.Vector3, b: THREE.Vector3, width = 0.0032, life = 0.22, color: THREE.ColorRepresentation = 0xffc466) {
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+    if (dx * dx + dy * dy + dz * dz < 1e-6) return;
+    const i = this.sCur++ % this.nSeg;
+    this.sA[i * 3] = a.x; this.sA[i * 3 + 1] = a.y; this.sA[i * 3 + 2] = a.z;
+    this.sB[i * 3] = b.x; this.sB[i * 3 + 1] = b.y; this.sB[i * 3 + 2] = b.z;
+    this.sW[i] = width;
+    this.sLife[i] = this.sMax[i] = life;
+    this.trailSegs.setColorAt(i, _col.set(color).multiplyScalar(2.4));
+    this.trailSegs.instanceColor!.needsUpdate = true;
+  }
+
+  /** Atualiza a cabeça incandescente do projétil #idx (passar len=0 para ocultar) */
+  setBulletHead(idx: number, pos: THREE.Vector3, dir: THREE.Vector3, width: number, len: number) {
+    if (idx < 0 || idx >= this.nHead) return;
+    if (len <= 0) {
+      _m.makeScale(0, 0, 0);
+    } else {
+      _q.setFromUnitVectors(ZAX, _v2.copy(dir).normalize());
+      _s.set(width * 2.1, width * 2.1, len);
+      _m.compose(pos, _q, _s);
+    }
+    this.bulletHeads.setMatrixAt(idx, _m);
+    this.bulletDirty = true;
   }
 
   flash(p: THREE.Vector3, intensity: number) {
@@ -652,6 +712,37 @@ export class FX {
       this.tracers.setMatrixAt(i, _m);
     }
     if (td) this.tracers.instanceMatrix.needsUpdate = true;
+    // segmentos curvos da trajetória balística
+    let sd = false;
+    for (let i = 0; i < this.nSeg; i++) {
+      if (this.sLife[i] <= 0) continue;
+      sd = true;
+      this.sLife[i] -= dt;
+      if (this.sLife[i] <= 0) {
+        _m.makeScale(0, 0, 0);
+        this.trailSegs.setMatrixAt(i, _m);
+        continue;
+      }
+      const k = this.sLife[i] / this.sMax[i];
+      _p.set(this.sA[i * 3], this.sA[i * 3 + 1], this.sA[i * 3 + 2]);
+      _v.set(this.sB[i * 3] - _p.x, this.sB[i * 3 + 1] - _p.y, this.sB[i * 3 + 2] - _p.z);
+      const len = _v.length();
+      if (len < 1e-5) {
+        _m.makeScale(0, 0, 0);
+      } else {
+        _v.divideScalar(len);
+        _q.setFromUnitVectors(ZAX, _v);
+        const w = this.sW[i] * (0.25 + 0.75 * k);
+        _s.set(w, w, len * 1.04);
+        _m.compose(_p, _q, _s);
+      }
+      this.trailSegs.setMatrixAt(i, _m);
+    }
+    if (sd) this.trailSegs.instanceMatrix.needsUpdate = true;
+    if (this.bulletDirty) {
+      this.bulletHeads.instanceMatrix.needsUpdate = true;
+      this.bulletDirty = false;
+    }
   }
 
   clearAll() {
@@ -659,6 +750,12 @@ export class FX {
     this.dLife.fill(0);
     this.kLife.fill(0);
     this.tSpeed.fill(0);
+    this.sLife.fill(0);
+    _m.makeScale(0, 0, 0);
+    for (let i = 0; i < this.nSeg; i++) this.trailSegs.setMatrixAt(i, _m);
+    for (let i = 0; i < this.nHead; i++) this.bulletHeads.setMatrixAt(i, _m);
+    this.trailSegs.instanceMatrix.needsUpdate = true;
+    this.bulletHeads.instanceMatrix.needsUpdate = true;
     this.smoke.life.fill(0);
     this.glow.life.fill(0);
   }

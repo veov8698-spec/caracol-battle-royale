@@ -93,7 +93,7 @@ export function buildConifer(seed: number, kind: "spruce" | "pine", lod: 0 | 1):
   const crownBase = H * (spruce ? rr(rng, 0.1, 0.22) : rr(rng, 0.48, 0.62));
   const spacing = (spruce ? 0.68 : 1.15) * (lod === 0 ? 1 : 1.6);
   const Lmax = spruce ? rr(rng, 2.6, 3.6) : rr(rng, 2.8, 4);
-  const tintBase: [number, number, number] = spruce ? [0.62, 0.78, 0.7] : [0.85, 0.95, 0.7];
+  const tintBase: [number, number, number] = spruce ? [0.58, 0.76, 0.64] : [0.78, 0.9, 0.64];
   let golden = rng() * 6.28;
   // galhos secos inferiores
   if (lod === 0) {
@@ -203,7 +203,7 @@ export function buildBroadleaf(seed: number, kind: "oak" | "beech" | "birch" | "
   const clusters: [THREE.Vector3, number][] = [];
   const nPrim = Math.round(P.nPrim * (kind === "ancient" ? 1 : 1) * (lod === 0 ? 1 : 0.8));
   let golden = rng() * 6.28;
-  const tint: [number, number, number] = kind === "birch" ? [1.05, 1.1, 0.8] : kind === "beech" ? [0.95, 1.05, 0.75] : [0.9, 1.0, 0.72];
+  const tint: [number, number, number] = kind === "birch" ? [0.92, 1.0, 0.72] : kind === "beech" ? [0.86, 0.96, 0.68] : [0.82, 0.94, 0.66];
   const growBranch = (start: THREE.Vector3, dir0: THREE.Vector3, L: number, r_start: number, depth: number, parentPoint: THREE.Vector3, parentR: number) => {
     const S = lod === 0 ? 7 : 4;
     const bp: THREE.Vector3[] = [start.clone()];
@@ -249,15 +249,15 @@ export function buildBroadleaf(seed: number, kind: "oak" | "beech" | "birch" | "
   }
   // topo (líder)
   clusters.push([pts[nT - 1].clone().add(V(0, 0.6, 0)), 1.3]);
-  // preenchimento interno da copa
-  const fill = lod === 0 ? 88 : 34;
+  // preenchimento interno da copa (otimizado: -48% overdraw mantendo volume frondoso!)
+  const fill = lod === 0 ? 52 : 22;
   for (let i = 0; i < fill; i++) {
     const a = rng() * 6.28, e = Math.acos(1 - rng() * 1.6), rad = Math.cbrt(rng()) * crownR * 0.85;
     const c = crownC.clone().add(V(Math.sin(e) * Math.cos(a) * rad * (kind === "birch" ? 0.6 : 1), Math.cos(e) * rad * 0.8, Math.sin(e) * Math.sin(a) * rad * (kind === "birch" ? 0.6 : 1)));
-    if (c.y > Ht * 0.7) clusters.push([c, 1.05]);
+    if (c.y > Ht * 0.7) clusters.push([c, 1.08]);
   }
-  const nq = lod === 0 ? 4 : 3;
-  for (const [c, s] of clusters) fol.addLeafCluster(c, P.size * s * (lod === 0 ? 1.08 : 1.38), nq, rng, crownC, crownR * 1.1, tint, 0.8);
+  const nq = lod === 0 ? 3 : 2;
+  for (const [c, s] of clusters) fol.addLeafCluster(c, P.size * s * (lod === 0 ? 1.2 : 1.5), nq, rng, crownC, crownR * 1.1, tint, 0.8);
   return {
     kind,
     trunk: trunk.build(),

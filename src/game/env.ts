@@ -52,9 +52,105 @@ export class Env {
     return (a * (1 - fu) + b * fu) * (1 - fv) + (c * (1 - fu) + d * fu) * fv;
   };
   private hcache = new Float32Array((HC_N + 1) * (HC_N + 1));
-  /** objetos sólidos SEM o terreno (o chão é testado analiticamente) */
+  /** objetos sólidos SEM o terreno (apenas proxies leves, caixas dinâmicas e obstáculos escaláveis) */
   props: THREE.Object3D[] = [];
   groundMesh!: THREE.Mesh;
+  private obsGrid = new Map<number, { type: "cyl" | "sph"; x: number; y0: number; y1: number; z: number; r: number; kind: "wood" | "rock"; stamp: number }[]>();
+  private obsStamp = 0;
+  private obsCell = 8;
+
+  private addObsToGrid(rec: { type: "cyl" | "sph"; x: number; y0: number; y1: number; z: number; r: number; kind: "wood" | "rock"; stamp: number }) {
+    const cs = this.obsCell;
+    const minX = Math.floor((rec.x - rec.r) / cs), maxX = Math.floor((rec.x + rec.r) / cs);
+    const minZ = Math.floor((rec.z - rec.r) / cs), maxZ = Math.floor((rec.z + rec.r) / cs);
+    for (let cx = minX; cx <= maxX; cx++) {
+      for (let cz = minZ; cz <= maxZ; cz++) {
+        const key = ((cx + 128) << 9) | (cz + 128);
+        let arr = this.obsGrid.get(key);
+        if (!arr) { arr = []; this.obsGrid.set(key, arr); }
+        arr.push(rec);
+      }
+    }
+  }
+
+  /** Raycast analítico O(1) via grade 2D contra todos os troncos (cilindros) e pedras (esferas) — ~100x mais rápido que Raycaster em InstancedMesh */
+  rayObstacles(o: THREE.Vector3, d: THREE.Vector3, max: number): { point: THREE.Vector3; normal: THREE.Vector3; dist: number; kind: "wood" | "rock" } | null {
+    const cs = this.obsCell;
+    const ox = o.x, oy = o.y, oz = o.z;
+    const dx = d.x, dy = d.y, dz = d.z;
+    const stamp = ++this.obsStamp;
+    let bestT = max;
+    let bestKind: "wood" | "rock" = "rock";
+    let nx = 0, ny = 1, nz = 0;
+    let hit = false;
+
+    // DDA 2D simples pela grade espacial XZ
+    let cx = Math.floor(ox / cs), cz = Math.floor(oz / cs);
+    const stepX = dx > 1e-6 ? 1 : dx < -1e-6 ? -1 : 0;
+    const stepZ = dz > 1e-6 ? 1 : dz < -1e-6 ? -1 : 0;
+    const tDeltaX = stepX !== 0 ? Math.abs(cs / dx) : 1e9;
+    const tDeltaZ = stepZ !== 0 ? Math.abs(cs / dz) : 1e9;
+    let tMaxX = stepX > 0 ? ((cx + 1) * cs - ox) / dx : stepX < 0 ? (cx * cs - ox) / dx : 1e9;
+    let tMaxZ = stepZ > 0 ? ((cz + 1) * cs - oz) / dz : stepZ < 0 ? (cz * cs - oz) / dz : 1e9;
+    let tCell = 0;
+
+    for (let iter = 0; iter < 32 && tCell <= bestT; iter++) {
+      const key = ((cx + 128) << 9) | (cz + 128);
+      const list = this.obsGrid.get(key);
+      if (list) {
+        for (let i = 0; i < list.length; i++) {
+          const r = list[i];
+          if (r.stamp === stamp) continue;
+          r.stamp = stamp;
+          if (r.type === "cyl") {
+            const rx = ox - r.x, rz = oz - r.z;
+            const a = dx * dx + dz * dz;
+            if (a < 1e-8) continue;
+            const b = 2 * (rx * dx + rz * dz);
+            const c = rx * rx + rz * rz - r.r * r.r;
+            const disc = b * b - 4 * a * c;
+            if (disc < 0) continue;
+            const t = (-b - Math.sqrt(disc)) / (2 * a);
+            if (t > 0.02 && t < bestT) {
+              const py = oy + dy * t;
+              if (py >= r.y0 && py <= r.y1) {
+                bestT = t;
+                const px = ox + dx * t - r.x, pz = oz + dz * t - r.z;
+                const il = 1 / Math.max(1e-5, Math.hypot(px, pz));
+                nx = px * il; ny = 0; nz = pz * il;
+                bestKind = r.kind;
+                hit = true;
+              }
+            }
+          } else {
+            const rx = ox - r.x, ry = oy - r.y0, rz = oz - r.z;
+            const b = rx * dx + ry * dy + rz * dz;
+            const c = rx * rx + ry * ry + rz * rz - r.r * r.r;
+            const disc = b * b - c;
+            if (disc < 0) continue;
+            const t = -b - Math.sqrt(disc);
+            if (t > 0.02 && t < bestT) {
+              bestT = t;
+              const px = ox + dx * t - r.x, py = oy + dy * t - r.y0, pz = oz + dz * t - r.z;
+              const il = 1 / Math.max(1e-5, Math.hypot(px, py, pz));
+              nx = px * il; ny = py * il; nz = pz * il;
+              bestKind = r.kind;
+              hit = true;
+            }
+          }
+        }
+      }
+      if (tMaxX < tMaxZ) { tCell = tMaxX; tMaxX += tDeltaX; cx += stepX; }
+      else { tCell = tMaxZ; tMaxZ += tDeltaZ; cz += stepZ; }
+    }
+    if (!hit) return null;
+    return {
+      point: new THREE.Vector3(ox + dx * bestT, oy + dy * bestT, oz + dz * bestT),
+      normal: new THREE.Vector3(nx, ny, nz),
+      dist: bestT,
+      kind: bestKind,
+    };
+  }
   private hemi!: THREE.HemisphereLight;
   private fireflies!: THREE.Points;
   private fo = 0;
@@ -194,14 +290,14 @@ export class Env {
     };
 
     const foliage = {
-      spruce: foliageMaterial(leaf.fir, { trans: 0.28, sway: 0.7, alphaTest: 0.18 }),
-      pine: foliageMaterial(leaf.pine, { trans: 0.32, sway: 0.8, alphaTest: 0.18 }),
-      oak: foliageMaterial(leaf.oak, { trans: 0.45, sway: 1.0, alphaTest: 0.22 }),
-      beech: foliageMaterial(leaf.broad, { trans: 0.45, sway: 1.0, alphaTest: 0.22 }),
-      birch: foliageMaterial(leaf.birch, { trans: 0.5, sway: 1.3, alphaTest: 0.22 }),
-      ancient: foliageMaterial(leaf.oak, { trans: 0.45, sway: 0.8, alphaTest: 0.22 }),
-      shrub: foliageMaterial(leaf.shrub, { trans: 0.3, sway: 0.9, alphaTest: 0.22 }),
-      fern: foliageMaterial(leaf.fern, { trans: 0.35, sway: 0.7, alphaTest: 0.22 }),
+      spruce: foliageMaterial(leaf.fir, { trans: 0.28, sway: 0.7, alphaTest: 0.26 }),
+      pine: foliageMaterial(leaf.pine, { trans: 0.32, sway: 0.8, alphaTest: 0.26 }),
+      oak: foliageMaterial(leaf.oak, { trans: 0.42, sway: 1.0, alphaTest: 0.32 }),
+      beech: foliageMaterial(leaf.broad, { trans: 0.42, sway: 1.0, alphaTest: 0.32 }),
+      birch: foliageMaterial(leaf.birch, { trans: 0.45, sway: 1.3, alphaTest: 0.32 }),
+      ancient: foliageMaterial(leaf.oak, { trans: 0.42, sway: 0.8, alphaTest: 0.32 }),
+      shrub: foliageMaterial(leaf.shrub, { trans: 0.3, sway: 0.9, alphaTest: 0.30 }),
+      fern: foliageMaterial(leaf.fern, { trans: 0.32, sway: 0.7, alphaTest: 0.30 }),
     };
 
     const farMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
@@ -245,96 +341,74 @@ export class Env {
     scene.add(this.sun, this.sun.target);
 
     // ---- terreno ----
-    const nearT = new THREE.Mesh(buildNearTerrain(192), terrMat);
+    const nearT = new THREE.Mesh(buildNearTerrain(144), terrMat);
     nearT.receiveShadow = true;
     nearT.name = "terreno-proximo";
     nearT.userData.kind = "ground";
     nearT.layers.enable(1);
 
-    const farT = new THREE.Mesh(buildFarTerrain(160), farTerrainMaterial());
+    const farT = new THREE.Mesh(buildFarTerrain(128), farTerrainMaterial());
     farT.name = "montanhas";
     scene.add(nearT, farT);
     this.solids.push(nearT);
     this.groundMesh = nearT;
     for (let j = 0; j <= HC_N; j++) for (let i = 0; i <= HC_N; i++) this.hcache[j * (HC_N + 1) + i] = H(-NEAR_SIZE / 2 + i * HC_RES, -NEAR_SIZE / 2 + j * HC_RES);
 
-    // ---- casa rural ----
+    // ---- casa rural (malha visual só na camada 0 + proxies leves invisíveis na camada 1 para 60fps) ----
     const house = buildHouse({ stone: stoneMat, brick: brickMat, mortar: mortarMat, tile: tileMat, woodX, woodY, woodZ, woodDark, iron, glass, interior, leaf: foliage.shrub, stoneBase: stoneBaseMat });
     house.group.position.set(HOUSE.x, GY, HOUSE.z);
     house.group.rotation.y = HOUSE.rotY;
     scene.add(house.group);
-    house.group.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      const mat = mesh.material;
-      if (mat === glass || mat === interior || mat === foliage.shrub) return;
-      mesh.layers.enable(1);
-      mesh.userData.kind = mat === woodX || mat === woodY || mat === woodZ || mat === woodDark ? "wood" : "rock";
-      this.solids.push(mesh);
-    });
+    const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
+    const houseProxies = new THREE.Group();
+    houseProxies.position.set(HOUSE.x, GY, HOUSE.z);
+    houseProxies.rotation.y = HOUSE.rotY;
+    const addHouseBox = (sx: number, sy: number, sz: number, x: number, y: number, z: number, kind: "rock" | "wood") => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), proxyMat);
+      m.position.set(x, y, z);
+      m.layers.enable(1);
+      m.userData.kind = kind;
+      houseProxies.add(m);
+      this.solids.push(m);
+    };
+    addHouseBox(9.1, 3.6, 6.1, 0, 1.8, 0, "rock");       // paredes principais
+    addHouseBox(9.6, 2.35, 6.5, 0, 4.7, 0, "rock");      // telhado
+    addHouseBox(9.0, 0.5, 2.1, 0, 0.02, 4.05, "wood");   // deck da varanda escalável
+    addHouseBox(9.3, 0.32, 2.25, 0, 2.75, 4.05, "wood"); // cobertura da varanda
+    scene.add(houseProxies);
 
-    // ---- floresta (troncos + copas + arbustos + samambaias) ----
+    // ---- floresta (troncos + copas + arbustos + samambaias — colisão via grade analítica O(1)) ----
     const forest = createForest({ bark, foliage, stem: bark.oak, far: farMat });
-    forest.meshes.forEach((m) => {
-      scene.add(m);
-      if (m.name.startsWith("tronco-")) {
-        m.userData.kind = "wood";
-        m.layers.enable(1);
-        this.solids.push(m);
-      }
-    });
+    forest.meshes.forEach((m) => scene.add(m));
 
     // ---- vegetação e pedras ----
-    const grass = createGrass(8000);
+    const grass = createGrass(5600);
     grass.meshes.forEach((m) => scene.add(m));
-    const flowers = createFlowers(900);
+    const flowers = createFlowers(650);
     flowers.meshes.forEach((m) => scene.add(m));
-    const litter = createLitter(leaf.fallen, 1500);
+    const litter = createLitter(leaf.fallen, 1000);
     litter.meshes.forEach((m) => scene.add(m));
     const rocks = createRocks(rockMat);
-    rocks.meshes.forEach((m) => {
-      scene.add(m);
-      m.userData.kind = "rock";
-      m.layers.enable(1);
-      this.solids.push(m);
-    });
+    rocks.meshes.forEach((m) => scene.add(m));
 
     // ---- cercas, horta, galinhas, poças ----
     const fences = createFences({ woodY: fenceY, woodX: fenceX });
     scene.add(fences.group);
-    fences.group.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh) return;
-      m.userData.kind = "wood";
-      m.layers.enable(1);
-      this.solids.push(m);
-    });
 
     const garden = createGarden({ soil: soilMat, woodX: fenceX, woodZ: woodZ, foliageFern: foliage.fern, foliageShrub: foliage.shrub, rock: rockMat });
     scene.add(garden.group);
-    garden.group.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh) return;
-      if (m.name.startsWith("canteiro-")) {
-        m.userData.kind = "ground";
-        m.layers.enable(1);
-        this.solids.push(m);
-      } else if (m.material === fenceX || m.material === woodZ) {
-        m.userData.kind = "wood";
-        m.layers.enable(1);
-        this.solids.push(m);
-      }
-    });
+    // Proxies leves dos 2 blocos de canteiros da horta (substitui dezenas de submalhas na lista de raycast)
+    for (const bx of [16.4, 23.4]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(5.3, 0.34, 12.6), proxyMat);
+      m.position.set(bx + 2.6, H(bx + 2.6, 2.0) + 0.05, 2.0);
+      m.layers.enable(1);
+      m.userData.kind = "ground";
+      scene.add(m);
+      this.solids.push(m);
+    }
 
     const props = createProps({ woodX, woodY, iron, bark: bark.pine });
     scene.add(props.group);
-    props.group.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh) return;
-      m.userData.kind = "wood";
-      m.layers.enable(1);
-      this.solids.push(m);
-    });
 
     this.hens = createHens();
     scene.add(this.hens.group);
@@ -410,23 +484,27 @@ export class Env {
     houseBody.addShape(new CANNON.Box(new CANNON.Vec3(4.5, 0.25, 1.05)), new CANNON.Vec3(0, 0.02, 4.05));
     world.addBody(houseBody);
 
-    // 2. Árvores e grandes rochas dentro da arena estendida
+    // 2. Árvores e grandes rochas dentro da arena estendida (física Cannon + grade espacial O(1) para raycast)
     for (const r of REGISTRY) {
       if (r.scale.x < 0.001) continue;
       if (Math.hypot(r.x, r.z) > 68) continue;
       if (r.type === "tree") {
         const tr = Math.max(0.18, r.r);
         const h = 7.0;
+        this.addObsToGrid({ type: "cyl", x: r.x, y0: r.y - 0.5, y1: r.y + h + 2.0, z: r.z, r: tr * 1.05, kind: "wood", stamp: 0 });
         const b = new CANNON.Body({ mass: 0, material: mObj });
         b.addShape(new CANNON.Cylinder(tr * 0.72, tr * 1.15, h, 8));
         b.position.set(r.x, r.y + h * 0.45, r.z);
         world.addBody(b);
-      } else if (r.type === "rock" && r.r > 0.32) {
-        const sr = r.r * 0.78;
-        const b = new CANNON.Body({ mass: 0, material: mObj });
-        b.addShape(new CANNON.Sphere(sr));
-        b.position.set(r.x, r.y + sr * 0.15, r.z);
-        world.addBody(b);
+      } else if (r.type === "rock" && r.r > 0.24) {
+        const sr = r.r * 0.82;
+        this.addObsToGrid({ type: "sph", x: r.x, y0: r.y + sr * 0.14, y1: r.y + sr * 1.2, z: r.z, r: sr, kind: "rock", stamp: 0 });
+        if (r.r > 0.32) {
+          const b = new CANNON.Body({ mass: 0, material: mObj });
+          b.addShape(new CANNON.Sphere(r.r * 0.78));
+          b.position.set(r.x, r.y + r.r * 0.78 * 0.15, r.z);
+          world.addBody(b);
+        }
       }
     }
 

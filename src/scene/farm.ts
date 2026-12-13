@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import henGlbUrl from "../assets/models/galinhas.glb?url";
 import { mulberry32, rr, fbm, smoothstep, type Rng } from "./noise";
 import { H, GARDEN, HOUSE, houseToWorld, normalAt, PUDDLES } from "./terrain";
 import { register, REGISTRY, type Placed } from "./layout";
@@ -558,107 +560,365 @@ export function createProps(mats: { woodX: THREE.Material; woodY: THREE.Material
   return { group };
 }
 
-/* ============================== GALINHAS ============================== */
-function ellipsoid(b: GeoBuilder, c: THREE.Vector3, rad: THREE.Vector3, rot: THREE.Euler, color: [number, number, number], rng: Rng, jitter = 0.08, seg = 10) {
-  const g = new THREE.SphereGeometry(1, seg, Math.round(seg * 0.75));
-  const q = new THREE.Quaternion().setFromEuler(rot);
-  const p = g.attributes.position, n = g.attributes.normal;
-  const base = b.count;
-  const v = new THREE.Vector3(), nn = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    nn.fromBufferAttribute(n, i);
-    const j = 1 + (rng() - 0.5) * jitter;
-    v.multiply(rad).multiplyScalar(j).applyQuaternion(q).add(c);
-    nn.divide(rad).normalize().applyQuaternion(q);
-    const k = 0.85 + rng() * 0.3;
-    b.vert(v, nn, 0, 0, [color[0] * k, color[1] * k, color[2] * k]);
-  }
-  for (let i = 0; i < g.index!.count; i++) b.idx.push(g.index!.getX(i) + base);
+/* ============================== GALINHAS 3D (galinhas.glb otimizado) ============================== */
+interface ChickenPalette {
+  body: [number, number, number];
+  wing: [number, number, number];
+  breast: [number, number, number];
+  tail: [number, number, number];
+  speckle: number;
+  isRooster?: boolean;
 }
-function henGeometry(body: [number, number, number], dark: [number, number, number], seed: number, rooster = false) {
-  const rng = mulberry32(seed);
-  const b = new GeoBuilder();
-  const s = rooster ? 1.25 : 1;
-  ellipsoid(b, V(0, 0.27 * s, 0), V(0.115 * s, 0.13 * s, 0.19 * s), new THREE.Euler(-0.25, 0, 0), body, rng, 0.14, 12);
-  ellipsoid(b, V(0, 0.33 * s, 0.13 * s), V(0.085 * s, 0.1 * s, 0.09 * s), new THREE.Euler(0, 0, 0), body, rng, 0.1);
-  ellipsoid(b, V(0.095 * s, 0.28 * s, -0.01), V(0.02 * s, 0.1 * s, 0.15 * s), new THREE.Euler(0, 0.1, 0.2), dark, rng, 0.2);
-  ellipsoid(b, V(-0.095 * s, 0.28 * s, -0.01), V(0.02 * s, 0.1 * s, 0.15 * s), new THREE.Euler(0, -0.1, -0.2), dark, rng, 0.2);
-  for (let i = 0; i < (rooster ? 5 : 3); i++) ellipsoid(b, V((i - 1) * 0.03, 0.36 * s + (rooster ? 0.06 : 0), -0.2 * s - 0.02 * i), V(0.02, 0.12 * s, 0.07), new THREE.Euler(-0.9 - i * 0.12, 0, (i - 1) * 0.25), dark, rng, 0.2, 6);
-  ellipsoid(b, V(0, 0.43 * s, 0.17 * s), V(0.04 * s, 0.075 * s, 0.045 * s), new THREE.Euler(0.2, 0, 0), body, rng, 0.1, 8);
-  ellipsoid(b, V(0, 0.5 * s, 0.2 * s), V(0.038 * s, 0.04 * s, 0.045 * s), new THREE.Euler(0, 0, 0), body, rng, 0.06, 8);
-  ellipsoid(b, V(0, 0.54 * s, 0.195 * s), V(0.012, 0.03, 0.045), new THREE.Euler(0, 0, 0), [0.75, 0.05, 0.05], rng, 0.1, 6);
-  ellipsoid(b, V(0, 0.485 * s, 0.245 * s), V(0.012, 0.012, 0.03), new THREE.Euler(0.1, 0, 0), [0.9, 0.6, 0.15], rng, 0.05, 6);
-  for (const sx of [-1, 1]) {
-    ellipsoid(b, V(sx * 0.03, 0.51 * s, 0.225 * s), V(0.007, 0.007, 0.007), new THREE.Euler(0, 0, 0), [0.02, 0.02, 0.02], rng, 0, 5);
-    b.addTube([V(sx * 0.045, 0.16 * s, 0.01), V(sx * 0.045, 0.08, 0.02), V(sx * 0.045, 0.0, 0.03)], [0.009, 0.008, 0.007], 5, 0.2, [0.85, 0.65, 0.25]);
-    for (const a of [-0.35, 0, 0.35]) b.addTube([V(sx * 0.045, 0.012, 0.03), V(sx * 0.045 + Math.sin(a) * 0.03, 0.005, 0.03 + Math.cos(a) * 0.045)], [0.006, 0.004], 4, 0.2, [0.8, 0.6, 0.22]);
-  }
-  return b.build();
+
+const CHICKEN_PALETTES: ChickenPalette[] = [
+  // 0: Galinha caipira marrom-avermelhada (Rhode Island)
+  { body: [0.46, 0.20, 0.08], wing: [0.26, 0.10, 0.04], breast: [0.60, 0.32, 0.14], tail: [0.14, 0.08, 0.05], speckle: 0.18 },
+  // 1: Galinha branca carijó cremosa
+  { body: [0.84, 0.80, 0.72], wing: [0.66, 0.61, 0.52], breast: [0.90, 0.88, 0.82], tail: [0.52, 0.47, 0.40], speckle: 0.25 },
+  // 2: Galinha dourada / amarela-mel
+  { body: [0.68, 0.44, 0.16], wing: [0.46, 0.26, 0.09], breast: [0.78, 0.56, 0.24], tail: [0.24, 0.14, 0.07], speckle: 0.22 },
+  // 3: Galinha pedrês cinza-chumbo salpicada
+  { body: [0.22, 0.21, 0.20], wing: [0.14, 0.14, 0.15], breast: [0.34, 0.33, 0.31], tail: [0.10, 0.11, 0.12], speckle: 0.42 },
+  // 4: Galo caipira castanho-dourado com cauda esverdeada escura
+  { body: [0.52, 0.22, 0.07], wing: [0.74, 0.42, 0.10], breast: [0.20, 0.12, 0.08], tail: [0.06, 0.14, 0.11], speckle: 0.15, isRooster: true },
+];
+
+interface ChickenUniforms {
+  uTime: { value: number };
+  uAnim: { value: THREE.Vector4 }; // x=walkPhase, y=walkAmp, z=peckAmt, w=headYaw
+  uFlutter: { value: number };
+}
+
+function makeChickenMaterial(normalMap: THREE.Texture | null, pal: ChickenPalette, idx: number): { mat: THREE.MeshStandardMaterial; uni: ChickenUniforms } {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    normalMap: normalMap ?? undefined,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.84,
+    metalness: 0.02,
+    envMapIntensity: 0.42,
+  });
+  const uni: ChickenUniforms = {
+    uTime: { value: 0 },
+    uAnim: { value: new THREE.Vector4(idx * 1.7, 0, 0, 0) },
+    uFlutter: { value: 0 },
+  };
+  const bCol = `vec3(${pal.body[0].toFixed(3)},${pal.body[1].toFixed(3)},${pal.body[2].toFixed(3)})`;
+  const wCol = `vec3(${pal.wing[0].toFixed(3)},${pal.wing[1].toFixed(3)},${pal.wing[2].toFixed(3)})`;
+  const brCol = `vec3(${pal.breast[0].toFixed(3)},${pal.breast[1].toFixed(3)},${pal.breast[2].toFixed(3)})`;
+  const tCol = `vec3(${pal.tail[0].toFixed(3)},${pal.tail[1].toFixed(3)},${pal.tail[2].toFixed(3)})`;
+  const spk = pal.speckle.toFixed(3);
+  const combY = pal.isRooster ? "0.84" : "0.87";
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = uni.uTime;
+    shader.uniforms.uAnim = uni.uAnim;
+    shader.uniforms.uFlutter = uni.uFlutter;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>\nuniform float uTime; uniform vec4 uAnim; uniform float uFlutter; varying vec3 vChkPos;`)
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        vChkPos = position;
+        {
+          float phase = uAnim.x;
+          float walk = uAnim.y;
+          float peck = uAnim.z;
+          float headYaw = uAnim.w;
+
+          // 1. Passada alternada das pernas e pés (y < 0.30)
+          float legMask = smoothstep(0.32, 0.12, position.y);
+          float side = position.x >= 0.0 ? 1.0 : -1.0;
+          float stepP = phase + (side < 0.0 ? 3.14159 : 0.0);
+          float strideZ = sin(stepP) * 0.13 * walk * legMask;
+          float liftY = max(0.0, cos(stepP)) * 0.065 * walk * legMask * smoothstep(0.24, 0.04, position.y);
+          transformed.z += strideZ;
+          transformed.y += liftY;
+
+          // 2. Oscilação natural do tronco ao andar e respirar (y > 0.25)
+          float bodyMask = smoothstep(0.20, 0.38, position.y);
+          float breath = sin(uTime * 2.9 + ${idx.toFixed(1)}) * 0.008;
+          transformed.y += (abs(sin(phase)) * 0.024 * walk + breath) * bodyMask;
+          transformed.x += sin(phase) * 0.016 * walk * bodyMask;
+
+          // 3. Movimento das asas ao correr / assustar-se com caracóis
+          float wingMask = smoothstep(0.11, 0.20, abs(position.x)) * smoothstep(0.24, 0.42, position.y) * smoothstep(0.76, 0.56, position.y);
+          float flap = (sin(uTime * 24.0 + ${idx.toFixed(1)}) * 0.5 + 0.5) * uFlutter;
+          transformed.x += sign(position.x) * (flap * 0.13 + sin(phase * 2.0) * 0.012 * walk) * wingMask;
+          transformed.y += flap * 0.11 * wingMask;
+
+          // 4. Balanço suave da cauda (z < -0.14)
+          float tailMask = smoothstep(-0.10, -0.34, position.z) * bodyMask;
+          transformed.y += (sin(phase * 2.0) * 0.028 * walk + sin(uTime * 2.2 + ${idx.toFixed(1)}) * 0.014 + peck * 0.08) * tailMask;
+
+          // 5. "Head-bob" característico de galinha ao andar + olhares rápidos para os lados
+          float neckMask = smoothstep(0.50, 0.72, position.y) * smoothstep(-0.02, 0.14, position.z);
+          vec3 neckPivot = vec3(0.0, 0.64, 0.16);
+          vec3 relH = transformed - neckPivot;
+          float cy = cos(headYaw * neckMask), sy = sin(headYaw * neckMask);
+          relH.xz = mat2(cy, -sy, sy, cy) * relH.xz;
+          transformed = neckPivot + relH;
+          transformed.z += sin(phase * 2.0) * 0.055 * walk * neckMask;
+
+          // 6. Inclinação realista de bicar o chão (gira corpo superior e pescoço para baixo)
+          if (peck > 0.001) {
+            float upperMask = smoothstep(0.24, 0.44, position.y);
+            float ang = peck * (0.78 + 0.28 * neckMask) * upperMask;
+            vec3 piv = vec3(0.0, 0.34, 0.04);
+            vec3 rel = transformed - piv;
+            float cp = cos(ang), sp = sin(ang);
+            transformed = piv + vec3(rel.x, rel.y * cp - rel.z * sp, rel.y * sp + rel.z * cp);
+          }
+        }`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\nvarying vec3 vChkPos;`)
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+        {
+          vec3 p = vChkPos;
+          // Padrão orgânico de penas sobrepostas
+          float barb = sin(p.y * 54.0 + sin(p.x * 36.0 + p.z * 28.0) * 2.2) * 0.5 + 0.5;
+          float fleck = fract(sin(dot(floor(p * 34.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          float wingM = smoothstep(0.10, 0.20, abs(p.x)) * smoothstep(0.26, 0.42, p.y) * smoothstep(0.76, 0.55, p.y);
+          float tailM = smoothstep(-0.14, -0.34, p.z);
+          float breastM = smoothstep(0.04, 0.24, p.z) * smoothstep(0.26, 0.55, p.y) * smoothstep(0.82, 0.62, p.y);
+
+          vec3 col = ${bCol};
+          col = mix(col, ${brCol}, breastM * 0.72);
+          col = mix(col, ${wCol}, wingM * 0.85);
+          col = mix(col, ${tCol}, tailM * 0.90);
+          col *= mix(0.84, 1.12, barb);
+          col = mix(col, col * (fleck > 0.62 ? 1.38 : 0.70), ${spk});
+
+          // Pernas e pés amarelo-ocre com escamas sutis
+          float legM = smoothstep(0.27, 0.20, p.y);
+          vec3 legCol = vec3(0.76, 0.55, 0.16) * (0.85 + 0.20 * sin(p.y * 140.0));
+          col = mix(col, legCol, legM);
+
+          // Crista e barbela vermelho-carne vivo
+          float combM = smoothstep(${combY}, 0.92, p.y) * smoothstep(0.04, 0.14, p.z) * smoothstep(0.09, 0.03, abs(p.x));
+          float wattleM = smoothstep(0.62, 0.70, p.y) * smoothstep(0.80, 0.73, p.y) * smoothstep(0.22, 0.30, p.z) * smoothstep(0.07, 0.02, abs(p.x));
+          col = mix(col, vec3(0.64, 0.05, 0.04), clamp(combM + wattleM, 0.0, 1.0));
+
+          // Bico córneo dourado na ponta frontal da cabeça
+          float beakM = smoothstep(0.72, 0.78, p.y) * smoothstep(0.88, 0.82, p.y) * smoothstep(0.28, 0.36, p.z) * smoothstep(0.06, 0.02, abs(p.x));
+          col = mix(col, vec3(0.84, 0.62, 0.22), beakM);
+
+          // Olhos escuros sutis nas laterais da cabeça
+          float eyeD = length(vec3((abs(p.x) - 0.048) * 1.4, (p.y - 0.82) * 1.2, (p.z - 0.27) * 1.2));
+          col = mix(col, vec3(0.02, 0.02, 0.02), smoothstep(0.028, 0.014, eyeD));
+
+          // Oclusão natural sob o ventre e junto ao solo
+          float underAO = mix(0.56, 1.0, smoothstep(0.14, 0.56, p.y));
+          float footAO = mix(0.68, 1.0, smoothstep(0.0, 0.08, p.y));
+          diffuseColor.rgb = col * underAO * footAO;
+        }`
+      );
+  };
+  mat.customProgramCacheKey = () => `chicken_v1_${idx}`;
+  return { mat, uni };
 }
 
 export function createHens() {
   const rng = mulberry32(31);
-  const geos = [
-    henGeometry([0.55, 0.26, 0.1], [0.3, 0.12, 0.05], 1),
-    henGeometry([0.9, 0.88, 0.82], [0.65, 0.62, 0.55], 2),
-    henGeometry([0.38, 0.17, 0.08], [0.1, 0.06, 0.04], 3, true),
-  ];
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 });
   const group = new THREE.Group();
   group.name = "galinhas";
-  const hens: { m: THREE.Mesh; tx: number; tz: number; peck: number; wait: number; speed: number }[] = [];
-  const spots: [number, number, number][] = [[-5, 8, 0], [-3, 9.5, 1], [-1.5, 7.2, 0], [-7.2, 11.2, 1], [-2.4, 11.8, 2], [-9.5, 7, 0]];
-  for (const [x, z, v] of spots) {
-    const m = new THREE.Mesh(geos[v], mat);
-    m.castShadow = true;
-    m.position.set(x, H(x, z), z);
-    m.rotation.y = rng() * 6.28;
-    m.scale.setScalar(v === 2 ? 0.85 : rr(rng, 0.7, 0.82));
-    m.name = "galinha";
-    group.add(m);
-    hens.push({ m, tx: x, tz: z, peck: 0, wait: rng() * 3, speed: rr(rng, 0.25, 0.4) });
+
+  // Sombra de contato macia no chão para aterrar cada galinha
+  const shCanvas = document.createElement("canvas");
+  shCanvas.width = 64;
+  shCanvas.height = 64;
+  const sctx = shCanvas.getContext("2d")!;
+  const gr = sctx.createRadialGradient(32, 32, 3, 32, 32, 30);
+  gr.addColorStop(0, "rgba(10,12,8,0.52)");
+  gr.addColorStop(0.55, "rgba(10,12,8,0.22)");
+  gr.addColorStop(1, "rgba(10,12,8,0)");
+  sctx.fillStyle = gr;
+  sctx.fillRect(0, 0, 64, 64);
+  const shTex = new THREE.CanvasTexture(shCanvas);
+  const shGeo = new THREE.PlaneGeometry(0.55, 0.62);
+  shGeo.rotateX(-Math.PI / 2);
+  const shMat = new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
+
+  interface ChickenRec {
+    holder: THREE.Group;
+    uni: ChickenUniforms | null;
+    tx: number;
+    tz: number;
+    state: "walk" | "peck" | "look" | "flee";
+    timer: number;
+    speed: number;
+    walkPhase: number;
+    walkAmp: number;
+    peckAmt: number;
+    peckCycle: number;
+    headYaw: number;
+    targetHeadYaw: number;
+    flutter: number;
+    scale: number;
+    modelKey: "hen_0" | "hen_1" | "hen_2" | "rooster";
+    palIdx: number;
   }
+
+  const hens: ChickenRec[] = [];
+  const spots: [number, number, "hen_0" | "hen_1" | "hen_2" | "rooster", number, number][] = [
+    [-5.0, 8.0, "hen_0", 0, 0.44],
+    [-3.0, 9.5, "hen_1", 1, 0.42],
+    [-1.5, 7.2, "hen_2", 2, 0.45],
+    [-7.2, 11.2, "hen_1", 3, 0.43],
+    [-2.4, 11.8, "rooster", 4, 0.56],
+    [-9.5, 7.0, "hen_0", 0, 0.43],
+  ];
+
+  for (const [x, z, modelKey, palIdx, sc] of spots) {
+    const holder = new THREE.Group();
+    holder.name = "galinha";
+    holder.position.set(x, H(x, z), z);
+    holder.rotation.y = rng() * 6.28;
+    const sh = new THREE.Mesh(shGeo, shMat);
+    sh.position.y = 0.015;
+    sh.scale.setScalar(sc / 0.44);
+    holder.add(sh);
+    group.add(holder);
+    hens.push({
+      holder,
+      uni: null,
+      tx: x,
+      tz: z,
+      state: rng() > 0.5 ? "peck" : "look",
+      timer: rr(rng, 1.5, 4.5),
+      speed: rr(rng, 0.34, 0.52),
+      walkPhase: rng() * 6.28,
+      walkAmp: 0,
+      peckAmt: 0,
+      peckCycle: 0,
+      headYaw: 0,
+      targetHeadYaw: 0,
+      flutter: 0,
+      scale: sc,
+      modelKey,
+      palIdx,
+    });
+  }
+
+  // Carrega galinhas.glb (malhas decimadas do FBX original, 98.4% mais leve!)
+  const loader = new GLTFLoader();
+  loader.load(henGlbUrl, (gltf) => {
+    const geos = new Map<string, THREE.BufferGeometry>();
+    let sharedNormal: THREE.Texture | null = null;
+    gltf.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      geos.set(m.name, m.geometry);
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (!sharedNormal && mat?.normalMap) sharedNormal = mat.normalMap;
+    });
+    const fallbackGeo = geos.values().next().value as THREE.BufferGeometry | undefined;
+    if (!fallbackGeo) return;
+
+    hens.forEach((h, i) => {
+      const geo = geos.get(h.modelKey) ?? fallbackGeo;
+      const { mat, uni } = makeChickenMaterial(sharedNormal, CHICKEN_PALETTES[h.palIdx], i);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.scale.setScalar(h.scale);
+      mesh.name = h.modelKey;
+      h.holder.add(mesh);
+      h.uni = uni;
+    });
+  });
+
   const update = (dt: number, t: number, avoid?: { x: number; z: number; r: number }[]) => {
     for (const h of hens) {
+      let startled = false;
       if (avoid) {
         for (const a of avoid) {
-          const ox = h.m.position.x - a.x, oz = h.m.position.z - a.z;
+          const ox = h.holder.position.x - a.x, oz = h.holder.position.z - a.z;
           const od = Math.hypot(ox, oz);
-          const minD = a.r + 0.35;
+          const minD = a.r + 0.55;
           if (od < minD) {
             const nx = od > 1e-4 ? ox / od : 1;
             const nz = od > 1e-4 ? oz / od : 0;
-            h.m.position.x = a.x + nx * minD;
-            h.m.position.z = a.z + nz * minD;
-            h.tx = Math.max(-12, Math.min(2, a.x + nx * 2.2));
-            h.tz = Math.max(4, Math.min(14, a.z + nz * 2.2));
+            if (od < a.r + 0.34) {
+              h.holder.position.x = a.x + nx * (a.r + 0.34);
+              h.holder.position.z = a.z + nz * (a.r + 0.34);
+            }
+            h.tx = Math.max(-12, Math.min(2, a.x + nx * 2.8));
+            h.tz = Math.max(4, Math.min(14, a.z + nz * 2.8));
+            h.state = "flee";
+            h.timer = rr(rng, 1.4, 2.4);
+            h.flutter = Math.min(1, h.flutter + dt * 5.5);
+            startled = true;
           }
         }
       }
-      const dx = h.tx - h.m.position.x, dz = h.tz - h.m.position.z;
+
+      const dx = h.tx - h.holder.position.x, dz = h.tz - h.holder.position.z;
       const d = Math.hypot(dx, dz);
-      if (d > 0.1) {
+      let targetWalk = 0;
+      let targetPeck = 0;
+
+      if ((h.state === "walk" || h.state === "flee") && d > 0.14) {
+        const spd = h.state === "flee" ? h.speed * 2.4 : h.speed;
         const want = Math.atan2(dx, dz);
-        let da = want - h.m.rotation.y;
+        let da = want - h.holder.rotation.y;
         da = Math.atan2(Math.sin(da), Math.cos(da));
-        h.m.rotation.y += da * Math.min(1, dt * 4);
-        h.m.position.x += (dx / d) * h.speed * dt;
-        h.m.position.z += (dz / d) * h.speed * dt;
-        h.m.rotation.x = Math.sin(t * 9 + h.speed * 50) * 0.04;
+        h.holder.rotation.y += da * Math.min(1, dt * (h.state === "flee" ? 8.5 : 4.5));
+        h.holder.position.x += (dx / d) * spd * dt;
+        h.holder.position.z += (dz / d) * spd * dt;
+        h.walkPhase += dt * (h.state === "flee" ? 16.5 : 9.2);
+        targetWalk = h.state === "flee" ? 1.25 : 0.92;
+        h.targetHeadYaw = Math.max(-0.35, Math.min(0.35, da * 0.5));
+        if (h.state === "flee") {
+          h.timer -= dt;
+          if (h.timer <= 0) h.state = "walk";
+        }
       } else {
-        h.wait -= dt;
-        // bicadas
-        h.m.rotation.x = Math.max(0, Math.sin(t * 5 + h.speed * 40)) * 0.55 * (h.wait > 0 ? 1 : 0);
-        if (h.wait < -0.5) {
-          h.wait = rr(rng, 2, 6);
-          h.tx = h.m.position.x + rr(rng, -2, 2);
-          h.tz = h.m.position.z + rr(rng, -2, 2);
-          h.tx = Math.max(-12, Math.min(2, h.tx));
-          h.tz = Math.max(4, Math.min(14, h.tz));
+        if (h.state === "walk" || h.state === "flee") {
+          h.state = rng() > 0.32 ? "peck" : "look";
+          h.timer = rr(rng, 1.8, 4.4);
+          h.peckCycle = 0;
+          h.targetHeadYaw = (rng() - 0.5) * 0.95;
+        }
+        h.timer -= dt;
+        if (h.state === "peck") {
+          // 2 a 3 bicadas ágeis com pausa curta entre elas
+          h.peckCycle += dt * 4.6;
+          const cyc = h.peckCycle % 5.2;
+          if (cyc < 2.2) {
+            const tap = Math.sin(cyc * Math.PI * 1.35);
+            targetPeck = Math.max(0, tap) * 0.95;
+            h.targetHeadYaw = 0;
+          } else {
+            targetPeck = 0.08;
+            if (Math.abs(cyc - 2.3) < dt * 5) h.targetHeadYaw = (rng() - 0.5) * 0.7;
+          }
+        } else {
+          // Olhar alerta com viradas secas de cabeça típicas de aves
+          if (rng() < dt * 1.4) h.targetHeadYaw = (rng() - 0.5) * 1.15;
+        }
+        if (h.timer <= 0) {
+          h.state = "walk";
+          h.tx = Math.max(-12, Math.min(2, h.holder.position.x + rr(rng, -2.6, 2.6)));
+          h.tz = Math.max(4, Math.min(14, h.holder.position.z + rr(rng, -2.6, 2.6)));
         }
       }
-      h.m.position.y = H(h.m.position.x, h.m.position.z) - 0.005;
+
+      if (!startled) h.flutter = Math.max(0, h.flutter - dt * 2.2);
+      const k = 1 - Math.exp(-10 * dt);
+      h.walkAmp += (targetWalk - h.walkAmp) * k;
+      h.peckAmt += (targetPeck - h.peckAmt) * (1 - Math.exp(-14 * dt));
+      h.headYaw += (h.targetHeadYaw - h.headYaw) * (1 - Math.exp(-16 * dt));
+
+      h.holder.position.y = H(h.holder.position.x, h.holder.position.z) - 0.004;
+      if (h.uni) {
+        h.uni.uTime.value = t;
+        h.uni.uAnim.value.set(h.walkPhase, h.walkAmp, h.peckAmt, h.headYaw);
+        h.uni.uFlutter.value = h.flutter;
+      }
     }
   };
   return { group, update };

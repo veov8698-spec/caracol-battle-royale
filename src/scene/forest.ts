@@ -97,11 +97,11 @@ export function createForest(mats: ForestMats) {
       const k = pickKind(x, z, f);
       pushTree(k, x, z, scaleOf(k));
     }
-  // anel intermediário (LOD1) na malha distante
-  for (let gx = -150; gx < 150; gx += 9)
-    for (let gz = -150; gz < 120; gz += 9) {
+  // anel intermediário (LOD1) na malha distante (passo 13m reduz ~50% de triângulos fora da arena)
+  for (let gx = -150; gx < 150; gx += 13)
+    for (let gz = -150; gz < 120; gz += 13) {
       if (Math.abs(gx) < 68 && Math.abs(gz) < 68) continue;
-      const x = gx + rr(rng, 0, 9), z = gz + rr(rng, 0, 9);
+      const x = gx + rr(rng, 0, 13), z = gz + rr(rng, 0, 13);
       const slope = 1 / normalAt(x, z, 2).y;
       if (slope > 1.7) continue;
       if (rng() > 0.85 * (0.5 + 0.5 * fbm(x * 0.03, z * 0.03, 3, 74))) continue;
@@ -138,7 +138,6 @@ export function createForest(mats: ForestMats) {
     }
     trunk.name = `tronco-${k}-${vi}-L${lod}`;
     trunk.userData.kind = "wood";
-    trunk.layers.enable(1);
     fol.name = `copa-${k}-${vi}-L${lod}`;
     slots.set(key, { mesh: trunk, fol, n: 0 });
     meshes.push(trunk, fol);
@@ -188,7 +187,7 @@ export function createForest(mats: ForestMats) {
   const shrubGeos = [buildShrub(5), buildShrub(6), buildShrub(7)];
   const shrubMeshes: THREE.InstancedMesh[] = [];
   const shrubItems: { x: number; z: number; s: number; v: number }[] = [];
-  for (let i = 0; i < 700 && shrubItems.length < 320; i++) {
+  for (let i = 0; i < 600 && shrubItems.length < 190; i++) {
     const x = rr(rng, -62, 62), z = rr(rng, -26, 62);
     if (inHouse(x, z, 0.3) || inGarden(x, z, 0.3)) continue;
     const f = forestness(x, z);
@@ -232,7 +231,7 @@ export function createForest(mats: ForestMats) {
   // samambaias
   const fernGeo = [buildFern(11), buildFern(12)];
   const fernItems: { x: number; z: number; s: number; v: number }[] = [];
-  for (let i = 0; i < 4000 && fernItems.length < 1100; i++) {
+  for (let i = 0; i < 2400 && fernItems.length < 480; i++) {
     const x = rr(rng, -60, 60), z = rr(rng, -26, 62);
     if (inHouse(x, z, 0) || inGarden(x, z, 0)) continue;
     const f = forestness(x, z);
